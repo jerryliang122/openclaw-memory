@@ -201,9 +201,10 @@ Contributors 面板的贡献者归因是**按仓库 id 缓存**的，历史重�
   新编号是连续的 1..26；对照表见 [docs/ISSUE-NUMBER-MAP.md](docs/ISSUE-NUMBER-MAP.md)，
   每个 issue 的正文首行也标注了它的原编号。
 - **PR**：以 markdown 归档在 [docs/pull-requests/](docs/pull-requests/)，保留完整讨论上下文。
-- **提交历史**：35 个提交全部重写为 `jerryliang122 <25032918+jerryliang122@users.noreply.github.com>`，
+- **提交历史**：36 个提交，作者全部是 `jerryliang122 <25032918+jerryliang122@users.noreply.github.com>`，
   且**不含任何 `Co-authored-by` trailer**（co-author 同样会被算进 Contributors 面板）；
-  代码内容逐字节未变（tree hash 前后一致：`94154bb5`）。
+  其中 35 个是重写提交、1 个是本次迁移的文档修正。重写前后的 tree hash 一致
+  （`94154bb5…`），代码内容逐字节未变。
 
 ## 当前状态
 
