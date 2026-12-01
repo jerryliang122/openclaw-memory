@@ -19,9 +19,7 @@ FAILED=()
 for VERSION in "${VERSIONS[@]}"; do
   echo "== typecheck against openclaw@$VERSION"
   scripts/ci/fetch-sdk-types.sh "$VERSION" ".sdktypes" >/dev/null
-  mkdir -p node_modules
-  ln -sfn "../.sdktypes/$VERSION/node_modules/openclaw" node_modules/openclaw
-  if npx --no-install tsc --noEmit -p tsconfig.json; then
+  if npx --no-install tsc --noEmit -p ".sdktypes/$VERSION/tsconfig.json"; then
     echo "== OK openclaw@$VERSION"
   else
     echo "== FAILED openclaw@$VERSION" >&2

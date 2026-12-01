@@ -35,12 +35,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      - name: Fetch openclaw ${{ matrix.version }} type declarations
-        run: scripts/ci/fetch-sdk-types.sh ${{ matrix.version }} .sdktypes
-      - name: Link SDK types
-        run: ln -sfn ../.sdktypes/node_modules/openclaw node_modules/openclaw
-      - name: Typecheck
-        run: npm run typecheck
+      - name: Typecheck against openclaw ${{ matrix.version }}
+        run: scripts/ci/typecheck.sh ${{ matrix.version }}
 
   build:
     name: build
@@ -53,12 +49,8 @@ jobs:
           cache: npm
       - name: Install dependencies
         run: npm ci --ignore-scripts
-      - name: Fetch openclaw type declarations
-        run: scripts/ci/fetch-sdk-types.sh 2026.11.13 .sdktypes
-      - name: Link SDK types
-        run: ln -sfn ../.sdktypes/node_modules/openclaw node_modules/openclaw
-      - name: Build
-        run: npm run build
+      - name: Build against openclaw 2026.11.13
+        run: scripts/ci/build.sh 2026.11.13
       - name: Upload build output
         uses: actions/upload-artifact@v4
         with:

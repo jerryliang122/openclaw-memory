@@ -1,16 +1,22 @@
 #!/usr/bin/env bash
-# Fetch the public TypeScript declarations of an OpenClaw release.
+# Fetch the public TypeScript declarations of an OpenClaw release and wire them
+# up for typechecking.
 #
 #   scripts/ci/fetch-sdk-types.sh <openclaw-version> [target-dir]
 #
 # The full `openclaw` npm package is ~110MB plus a large dependency tree.
 # Only the `.d.ts` files (~5MB) are needed to typecheck a plugin, so we pack
-# the tarball, extract the declarations, and expose them as a local
-# `node_modules/openclaw` package.
+# the tarball and extract the declarations.
 #
-# The layout matches the real package: `package.json` (with its `exports` map)
-# plus `dist/*.d.ts` and `dist/plugin-sdk/*.d.ts`, so TypeScript resolves
-# `openclaw/plugin-sdk/*` exactly as it would against the published package.
+# The declarations are exposed through TypeScript `paths` mapping instead of a
+# `node_modules/openclaw` symlink: a symlink inside `node_modules` leaks into
+# `package-lock.json` as a file: link and breaks `npm ci` on CI.
+#
+# Layout produced:
+#   .sdktypes/<version>/openclaw/package.json
+#   .sdktypes/<version>/openclaw/dist/**/*.d.ts
+#   .sdktypes/<version>/tsconfig.json          (typecheck against this version)
+#   .sdktypes/<version>/tsconfig.build.json    (build against this version)
 set -euo pipefail
 
 VERSION="${1:-}"
@@ -22,14 +28,12 @@ if [[ -z "$VERSION" ]]; then
 fi
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-# Version-scoped destination: never delete an existing tree (a stale directory
-# is harmless, and deleting it can break a symlink that points into it).
-DEST="$ROOT/$TARGET/$VERSION/node_modules/openclaw"
-TMP="$ROOT/$TARGET/.tmp-fetch-$VERSION"
+BASE="$ROOT/$TARGET/$VERSION"
+DEST="$BASE/openclaw"
+TMP="$BASE/.tmp-fetch"
 mkdir -p "$TMP"
 
 cleanup() {
-  # Leave the temp directory before removing it.
   cd "$ROOT" || true
   rm -rf "$TMP" || true
 }
@@ -49,6 +53,32 @@ cp "$TMP/package/package.json" "$DEST/"
 cp "$TMP"/package/dist/*.d.ts "$DEST/dist/"
 cp "$TMP"/package/dist/plugin-sdk/*.d.ts "$DEST/dist/plugin-sdk/"
 
+# Typecheck config for this host version.
+cat > "$BASE/tsconfig.json" <<JSON
+{
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "paths": {
+      "openclaw/plugin-sdk/*": ["./openclaw/dist/plugin-sdk/*"]
+    }
+  },
+  "include": ["../../src/**/*.ts"]
+}
+JSON
+
+# Build config for this host version.
+cat > "$BASE/tsconfig.build.json" <<JSON
+{
+  "extends": "../../tsconfig.build.json",
+  "compilerOptions": {
+    "paths": {
+      "openclaw/plugin-sdk/*": ["./openclaw/dist/plugin-sdk/*"]
+    }
+  },
+  "include": ["../../src/**/*.ts"]
+}
+JSON
+
 COUNT="$(find "$DEST" -name '*.d.ts' | wc -l | tr -d ' ')"
 echo ">> openclaw@$VERSION types ($COUNT declaration files) -> $DEST"
-echo ">> link it in: ln -sfn ../$TARGET/$VERSION/node_modules/openclaw node_modules/openclaw"
+echo ">> typecheck with: npx tsc --noEmit -p $TARGET/$VERSION/tsconfig.json"

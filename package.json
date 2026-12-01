@@ -12,11 +12,12 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit",
-    "build": "tsc -p tsconfig.build.json",
+    "typecheck": "scripts/ci/typecheck.sh",
+    "build": "scripts/ci/build.sh",
     "check": "npm run typecheck && node scripts/ci/check-manifest.mjs",
     "sdk:fetch": "scripts/ci/fetch-sdk-types.sh",
-    "sdk:compat": "scripts/ci/check-sdk-compat.sh"
+    "sdk:compat": "scripts/ci/check-sdk-compat.sh",
+    "typecheck:all": "scripts/ci/check-sdk-compat.sh"
   },
   "dependencies": {
     "typebox": "^1.4.3"
