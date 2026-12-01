@@ -75,12 +75,12 @@ class InMemoryEventRepository implements EventRepository {
   }
 
   async list(agentId: string, options: EventListOptions = {}): Promise<RawEvent[]> {
-    const result = [...this.rows.values()].filter((event) => event.agentId === agentId);
+    let result = [...this.rows.values()].filter((event) => event.agentId === agentId);
     if (options.sessionKey) {
-      return result.filter((event) => event.sessionKey === options.sessionKey);
+      result = result.filter((event) => event.sessionKey === options.sessionKey);
     }
     if (options.threadId) {
-      return result.filter((event) => event.threadId === options.threadId);
+      result = result.filter((event) => event.threadId === options.threadId);
     }
     result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return options.limit ? result.slice(0, options.limit) : result;
@@ -157,7 +157,10 @@ class InMemoryAtomRepository implements AtomRepository {
     query: string,
     options: AtomListOptions & { limit?: number } = {},
   ): Promise<LexicalMatch[]> {
-    const candidates = await this.listAtoms(agentId, options);
+    // Only atoms that are in the lexical index may match, exactly like the
+    // SQLite backend where superseded/retired atoms are removed from
+    // `atoms_fts`. Superseded values must leave recall.
+    const candidates = await this.listAtoms(agentId, { ...options, status: options.status ?? "active" });
     const matches: LexicalMatch[] = [];
     for (const atom of candidates) {
       const haystack = [atom.text, ...atom.aliases, ...atom.triggers].join(" ");
@@ -172,7 +175,9 @@ class InMemoryAtomRepository implements AtomRepository {
   }
 
   async listIndexedAtomIds(agentId: string): Promise<string[]> {
-    return (await this.listAtoms(agentId)).map((atom) => atom.id);
+    // The lexical index holds exactly the active atoms, so this must agree
+    // with the SQLite backend's `atoms_fts` contents.
+    return (await this.listAtoms(agentId, { status: "active" })).map((atom) => atom.id);
   }
 }
 

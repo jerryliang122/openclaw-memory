@@ -14,9 +14,9 @@ import type {
  *
  * These interfaces are the seam between the storage layer and everything built
  * on top of it (pipeline, recall, provider, tools). They are deliberately
- * asynchronous even though `node:sqlite` is synchronous: the host contract is
- * asynchronous, and keeping the boundary async means the storage engine can
- * later be swapped for a hosted one without touching callers.
+ * asynchronous even though the embedded SQL engine is synchronous: the host
+ * contract is asynchronous, and keeping the boundary async means the storage
+ * engine can later be swapped for a hosted one without touching callers.
  *
  * Hard invariants every implementation must uphold:
  * 1. **Agent isolation.** Every read and write is scoped by `agentId`. No
@@ -100,13 +100,19 @@ export interface AtomRepository {
    * The implementation tokenizes the query with the shared tokenizer, so CJK
    * queries match through character bigrams. Filtering by `agentId` happens
    * inside the statement.
+   *
+   * Only atoms that are in the lexical index can match. In the SQLite backend
+   * that means `status = "active"` — a superseded or retired atom has left
+   * the index and must never be returned here, even though it stays
+   * queryable through `getAtom`.
    */
-  matchAtoms(agentId: string, query: string, options?: AtomListOptions & { limit?: number }): Promise<LexicalMatch[]>;
+  matchAtoms(agentId: string, query: string, options?: AtomListOptions): Promise<LexicalMatch[]>;
   /**
-   * Atom ids currently indexed for one agent.
+   * Atom ids currently in the lexical index for one agent.
    *
    * Used by the consistency check that proves the lexical index and the atom
-   * table agree after writes.
+   * table agree after writes. This lists the *indexed* atoms (active ones),
+   * not every atom row.
    */
   listIndexedAtomIds(agentId: string): Promise<string[]>;
 }
