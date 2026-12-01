@@ -7,7 +7,7 @@ import { createInMemoryBackend } from "../store/in-memory-backend.js";
 import type { AtomRepository, LexicalMatch, MemoryBackend } from "../store/repositories.js";
 import { attachAtom } from "../store/tree.js";
 import { renderBodies, renderIndex } from "./render.js";
-import { scoreAtoms } from "./score.js";
+import { DEFAULT_SCORE_WEIGHTS, scoreAtoms } from "./score.js";
 import { searchAtoms } from "./search.js";
 
 /**
@@ -134,12 +134,48 @@ test("ties are broken by id so the order is stable", () => {
   assert.deepEqual(scored.map((entry) => entry.atom.id), ["a", "b"]);
 });
 
-test("the final score is relevance times recency times importance", () => {
+test("the final score is the weighted sum of the three factors", () => {
   const atoms = indexById([makeAtom({ id: "a1", importance: 0.5, updatedAt: T0 })]);
   const scored = scoreAtoms([{ atomId: "a1", bm25: -5 }], atoms, { now: T0 });
   const hit = scored[0];
   assert.ok(hit);
-  assert.ok(Math.abs(hit.score - hit.relevance * hit.recency * hit.importance) < 1e-12);
+  const expected =
+    DEFAULT_SCORE_WEIGHTS.relevance * hit.relevance +
+    DEFAULT_SCORE_WEIGHTS.importance * hit.importance +
+    DEFAULT_SCORE_WEIGHTS.recency * hit.recency;
+  assert.ok(Math.abs(hit.score - expected) < 1e-12);
+});
+
+test("the default weights sum to one", () => {
+  const total =
+    DEFAULT_SCORE_WEIGHTS.relevance +
+    DEFAULT_SCORE_WEIGHTS.importance +
+    DEFAULT_SCORE_WEIGHTS.recency;
+  assert.ok(Math.abs(total - 1) < 1e-12);
+});
+
+test("an old fact is decayed but not annihilated", () => {
+  // The regression this guards: with a multiplicative score a fact from eleven
+  // months ago scored ~0.0004 and fell under any sane minScore, so a
+  // long-term memory forgot everything old.
+  const atoms = indexById([makeAtom({ id: "a1", updatedAt: "2026-01-01T00:00:00.000Z" })]);
+  const scored = scoreAtoms([{ atomId: "a1", bm25: -5 }], atoms, {
+    now: "2026-12-01T00:00:00.000Z",
+    halfLifeDays: 30,
+  });
+  const hit = scored[0];
+  assert.ok(hit);
+  assert.ok(hit.recency < 0.001, "the decay is strong");
+  assert.ok(hit.score > 0.5, "but the fact is still a strong candidate");
+});
+
+test("the weights can be overridden", () => {
+  const atoms = indexById([makeAtom({ id: "a1", importance: 1, updatedAt: T0 })]);
+  const scored = scoreAtoms([{ atomId: "a1", bm25: -5 }], atoms, {
+    now: T0,
+    weights: { relevance: 0, importance: 1, recency: 0 },
+  });
+  assert.equal(scored[0]?.score, 1);
 });
 
 test("a more important atom outranks a less important one with the same relevance", () => {
@@ -239,7 +275,9 @@ test("minScore drops the weaker hits", async () => {
   await backend.atoms.insertAtom(makeAtom({ importance: 0.6 }));
   await backend.atoms.insertAtom(makeAtom({ importance: 0.2 }));
 
-  const strict = await searchAtoms(backend, { agentId: AGENT, query: "辣", now: T0, minScore: 0.5 });
+  // Both hits match lexically, so the gap comes from importance alone:
+  // 0.53 + 0.27 * 0.6 = 0.892 against 0.53 + 0.27 * 0.2 = 0.784.
+  const strict = await searchAtoms(backend, { agentId: AGENT, query: "辣", now: T0, minScore: 0.85 });
   assert.equal(strict.hits.length, 1);
   assert.equal(strict.total, 1);
 

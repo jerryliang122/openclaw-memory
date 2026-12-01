@@ -4,16 +4,51 @@ import type { LexicalMatch } from "../store/repositories.js";
 /**
  * Scoring layer of the recall pipeline.
  *
- * The final score is `relevance x recencyDecay x importance`:
+ * The final score is a **weighted sum** of three factors, each on 0..1:
+ *
+ * ```
+ * score = w_relevance * relevance
+ *       + w_importance * importance
+ *       + w_recency * recency
+ * ```
+ *
  * - `relevance` comes from the raw BM25 values of the lexical matches,
  *   normalized onto 0..1 relative to the result set (see `normalizeBm25`).
- * - `recencyDecay` is an exponential decay over the atom's age.
+ * - `recency` is an exponential decay over the atom's age.
  * - `importance` is the atom's own 0..1 field.
  *
- * Multiplication (not addition) is deliberate: a fact that is irrelevant,
- * stale, or unimportant on any single axis is pushed down hard, and each
- * component stays inspectable for debugging and for tests.
+ * The sum — not a product — is the point. A product lets any single factor
+ * annihilate the score: with a 30-day half-life, a fact from eleven months
+ * ago scores `0.0004`, falls under any sane `minScore`, and is simply never
+ * recalled. A long-term memory that forgets old facts because they are old
+ * is not a long-term memory.
+ *
+ * This mirrors upstream octop-memory's reranker
+ * (`octop_memory/pipeline/recall/rerank.py`), which sums five factors with
+ * weights `(0.40, 0.20, 0.15, 0.15, 0.10)`. We have no `confidence` field on
+ * `AtomCard`, and every hit we score is an atom (upstream's `layer_prior` is
+ * therefore the constant 1.0 and drops out of a sum), so the three applicable
+ * upstream factors are re-normalized to sum to 1. See ADR-003.
  */
+
+/** The weights of the three scoring factors. They must sum to 1. */
+export type ScoreWeights = {
+  relevance: number;
+  importance: number;
+  recency: number;
+};
+
+/**
+ * Default weights.
+ *
+ * Upstream's three applicable factors, re-normalized to sum to 1:
+ * bm25 `0.40/0.75`, importance `0.20/0.75`, recency `0.15/0.75`.
+ */
+export const DEFAULT_SCORE_WEIGHTS: ScoreWeights = Object.freeze({
+  relevance: 0.53,
+  importance: 0.27,
+  recency: 0.2,
+});
 
 /** Tuning knobs for {@link scoreAtoms}. */
 export type ScoreOptions = {
@@ -21,6 +56,8 @@ export type ScoreOptions = {
   halfLifeDays?: number;
   /** The reference time. Defaults to now. */
   now?: string;
+  /** Override the factor weights. Defaults to {@link DEFAULT_SCORE_WEIGHTS}. */
+  weights?: ScoreWeights;
 };
 
 /** One scored atom, with its components kept apart on purpose. */
@@ -121,6 +158,7 @@ export function scoreAtoms(
   const nowMs = parseTime(options?.now) ?? Date.now();
   const halfLifeDays = options?.halfLifeDays ?? DEFAULT_HALF_LIFE_DAYS;
   const decayEnabled = Number.isFinite(halfLifeDays) && halfLifeDays > 0;
+  const weights = options?.weights ?? DEFAULT_SCORE_WEIGHTS;
 
   const scored: ScoredAtom[] = [];
   for (const [atomId, bm25] of bestByAtom) {
@@ -143,7 +181,10 @@ export function scoreAtoms(
       relevance,
       recency,
       importance,
-      score: relevance * recency * importance,
+      score:
+        weights.relevance * relevance +
+        weights.importance * importance +
+        weights.recency * recency,
     });
   }
 

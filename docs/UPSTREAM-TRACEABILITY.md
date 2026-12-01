@@ -40,6 +40,7 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 13 | 冲突时旧 atom 软退役 + 生成 review candidate + 留 journal 痕迹 | `docs/agent/PROJECT_MAP.md` 治理段 | `PromoteResult.review` 队列（同名不同类不自动合并） | 2026-12-01 |
 | 14 | CJK 需要 bigram 匹配，纯 unicode61 不够 | 上游 FTS5 使用经验 | 索引与查询共用 `src/util/text.ts` 的 `tokenize`（字符 + bigram） | 2026-12-01 |
 | 15 | 向量检索标 experimental，默认不开 | 上游 README 标注 | 保持 `lexicalOnly` 优先；向量检索留到 M6 且默认关闭 | 2026-12-01 |
+| 16 | 召回打分是**多因子线性加权和**（bm25 / importance / confidence / recency / layer_prior），不是乘积 | `octop_memory/pipeline/recall/rerank.py`（`DEFAULT_WEIGHTS`） | `src/recall/score.ts`：三个适用因子归一化后 `0.53 / 0.27 / 0.20`（issue #29，ADR-003） | 2026-12-01 |
 
 ## 二、我们有意不同的地方
 
@@ -54,7 +55,7 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 5 | **index-first 注入** | tool_hint / hybrid 两种模式 | 只做 `tool_hint`，但召回结果**先给目录再给正文** | talewell 的理由：错塞 5 条比漏 5 条伤害更大。目录 = 标题 + 触发词 + 重要度 + path，模型点单再取正文 |
 | 6 | **不移植后台 dream 审核** | 后台任务做实体消歧 | 同名不同类进 review 队列，人工或模型处理 | 个人助理单机场景不需要常驻 dreaming 进程 |
 | 7 | **只做 SQLite** | SQLite + PostgreSQL 双后端 | 只做 SQLite | 个人助理单机场景；引入多后端会让存储层抽象变成负担 |
-| 8 | **importance 参与打分** | 打分以 BM25 为主 | `score = relevance × recencyDecay × importance` | 我们要的是"重要的事优先"，不只是"字面相似优先" |
+| 8 | **importance 参与打分** | 打分以 BM25 为主 | `score = 0.53×relevance + 0.27×importance + 0.20×recency`（线性加权和，ADR-003） | 我们要的是"重要的事优先"，不只是"字面相似优先"。用**加权和**而非乘积：乘积会让 11 个月前的事实得分 `0.00024`，直接低于 `minScore` 被丢弃——长期记忆不能因为旧就忘掉 |
 | 9 | **agentId 作为隔离主键** | namespace | agentId，且所有索引以它打头 | 我们的隔离键与 OpenClaw 的 agent 概念对齐，不额外引入 namespace 概念层 |
 
 ## 三、跨版本语义变更记录

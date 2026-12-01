@@ -185,11 +185,16 @@ type MemoryNode = {
 
 ### 5.4 召回（`src/recall/`）
 
-- **打分**：`score = relevance × recencyDecay × importance`
+- **打分**：`score = w_relevance × relevance + w_importance × importance + w_recency × recency`
+  （**线性加权求和**，不是乘积——见 ADR-003）
   - relevance：FTS5 BM25 归一化 + CJK bigram 匹配（社区共识：CJK 需要 bigram）
-  - recencyDecay：指数衰减，可配半衰期
+  - recency：指数衰减，可配半衰期（默认 30 天，与上游一致）
   - importance：来自 atom
-- **index-first 注入**：先渲染目录（标题 + 触发词 + 重要度 + path），模型点单再取正文
+  - 权重默认 `0.53 / 0.27 / 0.20`（上游 bm25/importance/recency 归一化），可覆盖
+  - **为什么不是乘积**：乘积会让任一因子清零整条事实——11 个月前的事实在
+    30 天半衰期下得分 `0.00024`，直接低于 `minScore` 被丢弃。长期记忆不能
+    因为「旧」就忘掉。上游用的是加权和。
+- **index-first 注入**：先渲染目录（分支 + 截断正文 + 触发词 + 重要度 + id），模型点单再取正文
   （talewell 的做法：错塞 5 条比漏 5 条伤害更大）
 - **不做主动召回**：只在 `promptBuilder` 里注入工具指引（`tool_hint` 模式），与我们的决策一致
 
