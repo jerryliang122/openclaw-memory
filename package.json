@@ -15,6 +15,7 @@
     "typecheck": "scripts/ci/typecheck.sh",
     "build": "scripts/ci/build.sh",
     "check": "npm run typecheck && node scripts/ci/check-manifest.mjs",
+    "test": "node --test \"src/**/*.test.ts\"",
     "sdk:fetch": "scripts/ci/fetch-sdk-types.sh",
     "sdk:compat": "scripts/ci/check-sdk-compat.sh",
     "typecheck:all": "scripts/ci/check-sdk-compat.sh"
