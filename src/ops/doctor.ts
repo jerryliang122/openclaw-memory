@@ -1,4 +1,6 @@
 import type { MemoryBackend } from "../store/repositories.js";
+import { buildTree } from "../store/tree.js";
+import type { TreeEntry } from "../store/tree-types.js";
 
 /**
  * Health and consistency checks for one agent's store.
@@ -151,6 +153,30 @@ export async function runDoctor(backend: MemoryBackend, agentId: string): Promis
         ? "every active fact hangs under a page"
         : `${unfiled.length} active facts hang under the unfiled branch`,
     ...(unfiled.length > 0 ? { ids: unfiled } : {}),
+  });
+
+  // 6. The tree is a projection of the facts: every active atom must be a
+  //    leaf. A fact in the atom table but absent from the tree can never be
+  //    found by the tree tools, so this is recall-breaking, not untidy.
+  const tree = await buildTree(backend, { agentId });
+  const treeLeafIds = new Set<string>();
+  const collectLeaves = (entries: TreeEntry[]): void => {
+    for (const entry of entries) {
+      if (entry.node.kind === "leaf") treeLeafIds.add(entry.node.id);
+      collectLeaves(entry.children);
+    }
+  };
+  collectLeaves(tree);
+  const missingFromTree = activeAtoms.filter((atom) => !treeLeafIds.has(atom.id)).map((atom) => atom.id);
+  checks.push({
+    name: "tree-coverage",
+    ok: missingFromTree.length === 0,
+    severity: "error",
+    detail:
+      missingFromTree.length === 0
+        ? "every active fact appears in the tree"
+        : `${missingFromTree.length} active facts are missing from the tree`,
+    ...(missingFromTree.length > 0 ? { ids: missingFromTree } : {}),
   });
 
   const problems = checks.filter((check) => !check.ok);

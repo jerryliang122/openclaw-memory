@@ -244,6 +244,38 @@ type MemoryNode = {
 
 这六条由 `src/provider/runtime.test.ts` 与 `src/cli.test.ts` 钉住。
 
+### 5.8 树投影的不变量（M2 的硬约束）
+
+树只是投影，但投影**不能吞事实**。硬不变量：
+
+> **每一条 active 事实，恰好出现一次**——作为某个 root → branch → leaf 的叶子。
+
+这条不变量曾经不成立，而且**只在真实后端上才暴露**：
+
+- 生产写入路径从不建 episode（`promoteCandidates` 不调 `attachAtom`）；
+- `regeneratePages` 生成的页面 `episodeId` 恒为 `undefined`；
+- 旧 `buildTree` 只在 episode 之下渲染页面 → 页面认领的事实**一个都渲染不出来**。
+
+结果是：巩固跑过一次之后，`memory_tree` 返回空树，而事实还好好地躺在库里。
+（见 issue #42。）
+
+因此归属规则必须把三种情况分开：
+
+| 情况 | 事实挂在哪 |
+| --- | --- |
+| 页面属于某个存在的 episode | 该 episode 之下 |
+| 页面没有 episode，或 episode 已不存在 | 合成 root `未归档事项` 之下——**不丢弃** |
+| 页面属于**本次视图之外**的 episode | **排除**，不搬到合成 root 冒充「无归属」 |
+
+另有两条细则：没有页面认领的事实按 `projectKeys[0] ?? 未归类` 分组；一个事实被多个
+页面认领时只渲染一次（优先挂在有 episode 的页面下，再按 page id 兜底）。
+
+`doctor` 因此多了一条 `tree-coverage` 检查（severity `error`）：active 事实只要有一条
+没出现在树里就报错。它是这条不变量的**哨兵**——投影一旦退化，doctor 立刻变红。
+
+**教训**：单测全都跑在内存替身上、并且总是手工 `attachAtom`，所以看不见这个缺陷。
+真正兜住它的是**跑真实 SQLite 后端的端到端测试**（issue #43）。
+
 ## 六、与 OpenClaw 契约的映射
 
 | OpenClaw 表面 | 我们的实现 |

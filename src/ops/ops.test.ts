@@ -468,3 +468,70 @@ test("doctor counts reflect the stored records", async () => {
     });
   });
 });
+
+/**
+ * A backend whose tree view omits one stored active atom. The atom really is
+ * in the atom table and in the lexical index; only the tree's own census
+ * (`listAtoms` with a status filter) hides it. That is precisely the drift
+ * the `tree-coverage` check exists to catch.
+ */
+function withAtomHiddenFromTree(backend: MemoryBackend, hiddenId: string): MemoryBackend {
+  const atoms: AtomRepository = {
+    insertCandidate: (candidate) => backend.atoms.insertCandidate(candidate),
+    updateCandidateState: (agentId, id, state) => backend.atoms.updateCandidateState(agentId, id, state),
+    listCandidates: (agentId, state) => backend.atoms.listCandidates(agentId, state),
+    getCandidate: (agentId, id) => backend.atoms.getCandidate(agentId, id),
+    insertAtom: (atom) => backend.atoms.insertAtom(atom),
+    updateAtom: (atom) => backend.atoms.updateAtom(atom),
+    getAtom: (agentId, id) => backend.atoms.getAtom(agentId, id),
+    listAtoms: async (agentId, options) => {
+      const listed = await backend.atoms.listAtoms(agentId, options);
+      return options?.status === "active" ? listed.filter((atom) => atom.id !== hiddenId) : listed;
+    },
+    matchAtoms: (agentId, query, options) => backend.atoms.matchAtoms(agentId, query, options),
+    listIndexedAtomIds: (agentId) => backend.atoms.listIndexedAtomIds(agentId),
+  };
+  return {
+    events: backend.events,
+    atoms,
+    episodes: backend.episodes,
+    pages: backend.pages,
+    journal: backend.journal,
+    replayEventsFromMirror: () => backend.replayEventsFromMirror(),
+    close: () => backend.close(),
+  };
+}
+
+test("tree-coverage passes when every active fact appears in the tree", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+
+    const report = await runDoctor(backend, AGENT);
+    const check = checkNamed(report.checks, "tree-coverage");
+
+    assert.equal(check.ok, true);
+    assert.equal(check.severity, "error");
+    assert.equal(check.detail, "every active fact appears in the tree");
+    assert.equal(report.ok, true);
+  });
+});
+
+test("tree-coverage fails when an active fact is missing from the tree", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+    const hidden = makeAtom({ id: "atom-hidden", agentId: AGENT, text: "a fact the tree cannot show" });
+    await backend.atoms.insertAtom(hidden);
+    const drifted = withAtomHiddenFromTree(backend, hidden.id);
+
+    const report = await runDoctor(drifted, AGENT);
+    const check = checkNamed(report.checks, "tree-coverage");
+
+    assert.equal(check.ok, false);
+    assert.equal(check.severity, "error");
+    assert.ok(check.detail.includes("missing from the tree"));
+    assert.deepEqual(check.ids, [hidden.id]);
+    assert.equal(report.ok, false);
+    assert.equal(report.problems.length, 1);
+    assert.equal(report.problems[0]?.name, "tree-coverage");
+  });
+});

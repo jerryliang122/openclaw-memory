@@ -92,14 +92,47 @@ function unfiledEpisodeNode(): MemoryNode {
   };
 }
 
-/** The branch node of an entity page. */
-function pageNode(page: EntityPage, parentTitle: string): MemoryNode {
+/** Where a page branch hangs: an episode root, the unfiled root, or nowhere. */
+type BranchPlacement = {
+  /** The episode this branch hangs under, when it is visible in this view. */
+  episode?: Episode;
+  /** The id of the root the branch hangs under. */
+  rootId: string;
+  /** The title of that root, used to build the path. */
+  parentTitle: string;
+  /**
+   * Whether the branch is outside the requested view. A page that hangs under
+   * an episode the view does not include is **not** relocated to the unfiled
+   * root: a view narrowed to one episode must not show another episode's
+   * facts, and it must not pretend they belong to nobody.
+   */
+  excluded: boolean;
+};
+
+/** A branch under construction, before it is turned into a TreeEntry. */
+type BranchDraft = {
+  node: MemoryNode;
+  leaves: AtomCard[];
+};
+
+/**
+ * How good a placement is as the owner of an atom: a branch under a real
+ * episode beats one under the unfiled root, which beats one that is outside
+ * the view altogether.
+ */
+function placementRank(placement: BranchPlacement): number {
+  if (placement.excluded) return 2;
+  return placement.episode !== undefined ? 0 : 1;
+}
+
+/** The branch node of an entity page, under whichever root owns it. */
+function pageNode(page: EntityPage, placement: BranchPlacement): MemoryNode {
   return {
     id: page.id,
     kind: "branch",
-    parentId: page.episodeId,
+    parentId: placement.rootId,
     title: page.title,
-    path: [parentTitle, page.title],
+    path: [placement.parentTitle, page.title],
     body: page.summary,
     createdAt: page.generatedAt,
     updatedAt: page.generatedAt,
@@ -125,99 +158,211 @@ function atomNode(atom: AtomCard, parentPath: string[]): MemoryNode {
 /**
  * Build the tree for one agent.
  *
- * Facts that belong to no episode are filed under a synthesized "unfiled"
- * root rather than dropped — a fact you cannot find is a fact you have
- * effectively lost.
+ * Every visible atom is rendered exactly once. A page owns the atoms it lists
+ * and hangs under its episode when that episode exists; otherwise — including
+ * when its episode id is missing from the store — it hangs under the
+ * synthesized unfiled root. Atoms no page claims are grouped by their first
+ * project key, under an episode that carries that key or under the unfiled
+ * root. A fact with no home is never silently dropped.
  */
 export async function buildTree(
   backend: MemoryBackend,
   options: TreeOptions,
 ): Promise<TreeEntry[]> {
-  const [episodes, pages, atoms] = await Promise.all([
+  const [episodes, allEpisodes, pages, atoms] = await Promise.all([
     loadEpisodes(backend, options),
+    // The full list tells a filtered-out episode apart from one that never
+    // existed: the first is outside this view, the second is a dangling
+    // reference whose facts still need a home.
+    backend.episodes.list(options.agentId),
     backend.pages.list(options.agentId),
     loadAtoms(backend, options),
   ]);
 
   const limited = options.limit ? atoms.slice(0, options.limit) : atoms;
   const byId = new Map(limited.map((atom) => [atom.id, atom]));
+  const episodeById = new Map(episodes.map((episode) => [episode.id, episode]));
+  const knownEpisodeIds = new Set(allEpisodes.map((episode) => episode.id));
+  const visibleEpisodeIds = new Set(episodes.map((episode) => episode.id));
 
-  // Group the leaves by the page that owns them. A page owns an atom when
-  // the page lists it; an atom no page lists falls back to the unfiled page.
-  const leavesByPage = new Map<string, AtomCard[]>();
-  const claimed = new Set<string>();
+  // A page hangs under its episode when that episode is in the view. A page
+  // with no episode — or one whose episode id no longer resolves — hangs
+  // under the synthesized unfiled root, so its facts stay reachable. A page
+  // of an episode the view excludes is left out entirely.
+  const placementOf = (page: EntityPage): BranchPlacement => {
+    if (page.episodeId === undefined) {
+      return {
+        episode: undefined,
+        rootId: UNFILED_EPISODE_ID,
+        parentTitle: UNFILED_EPISODE_KEY,
+        excluded: false,
+      };
+    }
+    const episode = episodeById.get(page.episodeId);
+    if (episode !== undefined) {
+      return { episode, rootId: episode.id, parentTitle: episode.title, excluded: false };
+    }
+    if (knownEpisodeIds.has(page.episodeId)) {
+      return {
+        episode: undefined,
+        rootId: UNFILED_EPISODE_ID,
+        parentTitle: UNFILED_EPISODE_KEY,
+        excluded: true,
+      };
+    }
+    return {
+      episode: undefined,
+      rootId: UNFILED_EPISODE_ID,
+      parentTitle: UNFILED_EPISODE_KEY,
+      excluded: false,
+    };
+  };
+
+  const placementByPage = new Map<string, BranchPlacement>();
   for (const page of pages) {
-    const owned = page.atomIds.map((id) => byId.get(id)).filter((atom): atom is AtomCard => Boolean(atom));
-    if (owned.length > 0) {
-      leavesByPage.set(page.id, owned);
-      for (const atom of owned) claimed.add(atom.id);
+    placementByPage.set(page.id, placementOf(page));
+  }
+
+  /**
+   * Pick the single owner of an atom when several pages claim it: the best
+   * placement wins, and the lowest page id breaks a tie, so the projection
+   * stays stable whatever order the pages arrive in.
+   */
+  const preferPage = (candidate: EntityPage, current: EntityPage): boolean => {
+    const candidatePlacement = placementByPage.get(candidate.id);
+    const currentPlacement = placementByPage.get(current.id);
+    if (candidatePlacement === undefined || currentPlacement === undefined) return false;
+    const candidateRank = placementRank(candidatePlacement);
+    const currentRank = placementRank(currentPlacement);
+    if (candidateRank !== currentRank) return candidateRank < currentRank;
+    return candidate.id < current.id;
+  };
+
+  // Choose exactly one owner per atom. Pages that claim the same atom are
+  // resolved deterministically so no leaf is rendered twice.
+  const ownerOf = new Map<string, EntityPage>();
+  for (const page of pages) {
+    for (const atomId of page.atomIds) {
+      if (!byId.has(atomId)) continue;
+      const current = ownerOf.get(atomId);
+      if (current === undefined || preferPage(page, current)) {
+        ownerOf.set(atomId, page);
+      }
     }
   }
 
-  const unfiled: AtomCard[] = limited.filter((atom) => !claimed.has(atom.id));
+  const branchesByRoot = new Map<string, Map<string, BranchDraft>>();
+  const addLeaf = (rootId: string, branchId: string, draft: () => MemoryNode, atom: AtomCard): void => {
+    let byBranch = branchesByRoot.get(rootId);
+    if (byBranch === undefined) {
+      byBranch = new Map<string, BranchDraft>();
+      branchesByRoot.set(rootId, byBranch);
+    }
+    let branch = byBranch.get(branchId);
+    if (branch === undefined) {
+      branch = { node: draft(), leaves: [] };
+      byBranch.set(branchId, branch);
+    }
+    branch.leaves.push(atom);
+  };
 
-  // Roots: the episodes, plus the synthesized root when something is unfiled.
-  const roots: TreeEntry[] = [];
-  const episodeById = new Map(episodes.map((episode) => [episode.id, episode]));
-
-  for (const episode of episodes) {
-    const children: TreeEntry[] = [];
-    const episodePages = pages.filter((page) => page.episodeId === episode.id);
-    for (const page of episodePages) {
-      const leaves = leavesByPage.get(page.id) ?? [];
-      if (leaves.length === 0) continue;
-      children.push({
-        node: pageNode(page, episode.title),
-        children: leaves.map((atom) => ({ node: atomNode(atom, [episode.title, page.title]), children: [] })),
-      });
+  for (const atom of limited) {
+    const owner = ownerOf.get(atom.id);
+    if (owner !== undefined) {
+      const placement = placementByPage.get(owner.id);
+      // A page of an episode this view excludes takes its facts with it.
+      if (placement === undefined || placement.excluded) continue;
+      addLeaf(placement.rootId, owner.id, () => pageNode(owner, placement), atom);
+      continue;
     }
 
-    // Facts of this episode that no page owns still belong to the episode.
-    const loose = unfiled.filter((atom) => atom.projectKeys.some((key) => episode.projectKeys.includes(key)));
-    if (loose.length > 0) {
-      children.push({
-        node: {
-          id: `${episode.id}:${UNFILED_PAGE_KEY}`,
+    // Unclaimed facts use the same key rule as `regeneratePages`, so the view
+    // and the stored pages describe the same grouping.
+    const key = atom.projectKeys[0] ?? UNFILED_PAGE_KEY;
+    const episode = episodes.find((candidate) =>
+      atom.projectKeys.some((projectKey) => candidate.projectKeys.includes(projectKey)),
+    );
+    if (episode !== undefined) {
+      const branchId = `${episode.id}:${UNFILED_PAGE_KEY}`;
+      addLeaf(
+        episode.id,
+        branchId,
+        () => ({
+          id: branchId,
           kind: "branch",
           parentId: episode.id,
           title: UNFILED_PAGE_KEY,
           path: [episode.title, UNFILED_PAGE_KEY],
           createdAt: episode.createdAt,
           updatedAt: episode.updatedAt,
-        },
-        children: loose.map((atom) => ({ node: atomNode(atom, [episode.title, UNFILED_PAGE_KEY]), children: [] })),
-      });
+        }),
+        atom,
+      );
+      continue;
     }
 
-    roots.push({ node: episodeNode(episode), children });
+    // A fact that belongs to an episode this view excludes is not shown here.
+    const hiddenEpisode = allEpisodes.find(
+      (candidate) =>
+        !visibleEpisodeIds.has(candidate.id) &&
+        atom.projectKeys.some((projectKey) => candidate.projectKeys.includes(projectKey)),
+    );
+    if (hiddenEpisode !== undefined) continue;
+
+    // Do not emit a second branch with the same title when a page for this
+    // key already hangs under the unfiled root: file the fact there instead.
+    const reuse = pages.find((page) => {
+      if (page.key !== key) return false;
+      const placement = placementByPage.get(page.id);
+      return placement !== undefined && !placement.excluded && placement.episode === undefined;
+    });
+    if (reuse !== undefined) {
+      const placement = placementByPage.get(reuse.id);
+      if (placement !== undefined) {
+        addLeaf(placement.rootId, reuse.id, () => pageNode(reuse, placement), atom);
+        continue;
+      }
+    }
+
+    const branchId = `${UNFILED_EPISODE_ID}:${key}`;
+    addLeaf(
+      UNFILED_EPISODE_ID,
+      branchId,
+      () => ({
+        id: branchId,
+        kind: "branch",
+        parentId: UNFILED_EPISODE_ID,
+        title: key,
+        path: [UNFILED_EPISODE_KEY, key],
+        createdAt: "",
+        updatedAt: "",
+      }),
+      atom,
+    );
   }
 
-  // Facts that belong to no episode at all.
-  const episodeProjectKeys = new Set(episodes.flatMap((episode) => episode.projectKeys));
-  const trulyUnfiled = unfiled.filter(
-    (atom) => !atom.projectKeys.some((key) => episodeProjectKeys.has(key)),
-  );
-  if (trulyUnfiled.length > 0) {
-    roots.push({
-      node: unfiledEpisodeNode(),
-      children: [
-        {
-          node: {
-            id: `${UNFILED_EPISODE_ID}:${UNFILED_PAGE_KEY}`,
-            kind: "branch",
-            parentId: UNFILED_EPISODE_ID,
-            title: UNFILED_PAGE_KEY,
-            path: [UNFILED_EPISODE_KEY, UNFILED_PAGE_KEY],
-            createdAt: "",
-            updatedAt: "",
-          },
-          children: trulyUnfiled.map((atom) => ({
-            node: atomNode(atom, [UNFILED_EPISODE_KEY, UNFILED_PAGE_KEY]),
-            children: [],
-          })),
-        },
-      ],
-    });
+  const toEntries = (byBranch: Map<string, BranchDraft> | undefined): TreeEntry[] => {
+    const children: TreeEntry[] = [];
+    if (byBranch === undefined) return children;
+    for (const branch of byBranch.values()) {
+      if (branch.leaves.length === 0) continue;
+      children.push({
+        node: branch.node,
+        children: branch.leaves.map((atom) => ({ node: atomNode(atom, branch.node.path), children: [] })),
+      });
+    }
+    return children;
+  };
+
+  // Episode roots are emitted even when they have no children.
+  const roots: TreeEntry[] = episodes.map((episode) => ({
+    node: episodeNode(episode),
+    children: toEntries(branchesByRoot.get(episode.id)),
+  }));
+
+  const unfiledChildren = toEntries(branchesByRoot.get(UNFILED_EPISODE_ID));
+  if (unfiledChildren.length > 0) {
+    roots.push({ node: unfiledEpisodeNode(), children: unfiledChildren });
   }
 
   return roots;
