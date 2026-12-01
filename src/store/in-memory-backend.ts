@@ -18,6 +18,7 @@ import type {
   MemoryBackend,
   PageRepository,
 } from "./repositories.js";
+import { assertPersistable } from "./provenance.js";
 import { scoreText } from "../util/text.js";
 
 /**
@@ -107,6 +108,9 @@ class InMemoryAtomRepository implements AtomRepository {
   ) {}
 
   async insertCandidate(candidate: Candidate): Promise<void> {
+    // The provenance gate lives inside the repository, so no call site can
+    // write tainted content by forgetting to check first.
+    assertPersistable(candidate.origin);
     this.candidates.set(candidate.id, candidate);
   }
 
@@ -128,10 +132,12 @@ class InMemoryAtomRepository implements AtomRepository {
   }
 
   async insertAtom(atom: AtomCard): Promise<void> {
+    assertPersistable(atom.origin);
     this.atoms.set(atom.id, atom);
   }
 
   async updateAtom(atom: AtomCard): Promise<void> {
+    assertPersistable(atom.origin);
     this.atoms.set(atom.id, atom);
   }
 

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { makeAtom, makeCandidate, makeEpisode, makeJournalEntry, makePage, makeRawEvent } from "./fixtures.js";
+import { ProvenanceRejectionError } from "./provenance.js";
 import type { MemoryBackend } from "./repositories.js";
 
 /**
@@ -206,6 +207,54 @@ export function describeBackendContract(
       await backend.atoms.insertAtom(makeAtom({ id: "atom-1", agentId: "agent-a", text: "jerry 不吃辣" }));
       assert.deepEqual(await backend.atoms.matchAtoms("agent-a", ""), []);
       assert.deepEqual(await backend.atoms.matchAtoms("agent-a", "   "), []);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the provenance gate cannot be bypassed through the store`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      // A tainted candidate must not reach the table even when the caller
+      // calls the repository directly, without going through the gate. This
+      // is what makes the gate structural rather than advisory.
+      const tainted = makeCandidate({
+        id: "cand-tainted",
+        agentId: "agent-a",
+        origin: "untrusted",
+      });
+      await assert.rejects(
+        () => backend.atoms.insertCandidate(tainted),
+        (error: unknown) => {
+          assert.ok(error instanceof ProvenanceRejectionError);
+          assert.equal(error.origin, "untrusted");
+          return true;
+        },
+      );
+      assert.equal(await backend.atoms.getCandidate("agent-a", "cand-tainted"), null);
+
+      // Same for atoms: a tainted atom is refused at the storage boundary.
+      const taintedAtom = makeAtom({
+        id: "atom-tainted",
+        agentId: "agent-a",
+        origin: "untrusted",
+      });
+      await assert.rejects(() => backend.atoms.insertAtom(taintedAtom), ProvenanceRejectionError);
+      assert.equal(await backend.atoms.getAtom("agent-a", "atom-tainted"), null);
+
+      // And updating an existing atom into a tainted origin is refused too.
+      await backend.atoms.insertAtom(makeAtom({ id: "atom-ok", agentId: "agent-a", origin: "owner" }));
+      await assert.rejects(
+        () =>
+          backend.atoms.updateAtom(
+            makeAtom({ id: "atom-ok", agentId: "agent-a", origin: "untrusted" }),
+          ),
+        ProvenanceRejectionError,
+      );
+
+      // The clean path still works.
+      await backend.atoms.insertCandidate(makeCandidate({ id: "cand-clean", agentId: "agent-a" }));
+      assert.equal(await backend.atoms.getCandidate("agent-a", "cand-clean") !== null, true);
     } finally {
       await cleanup();
     }

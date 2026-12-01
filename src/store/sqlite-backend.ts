@@ -27,6 +27,7 @@ import type {
   PageRepository,
 } from "./repositories.js";
 import { SqliteDatabase, type SqlRow, type SqlValue } from "./sqlite-db.js";
+import { assertPersistable } from "./provenance.js";
 
 // ---------------------------------------------------------------------------
 // Column lists shared by insert / replay statements.
@@ -389,6 +390,9 @@ class SqliteAtomRepository implements AtomRepository {
   }
 
   async insertCandidate(candidate: Candidate): Promise<void> {
+    // The provenance gate lives inside the repository, so no call site can
+    // write tainted content by forgetting to check first.
+    assertPersistable(candidate.origin);
     this.db.run(
       `INSERT OR REPLACE INTO candidates ${CANDIDATE_COLS} VALUES ${CANDIDATE_VALUES}`,
       ...candidateValues(candidate),
@@ -423,10 +427,12 @@ class SqliteAtomRepository implements AtomRepository {
   }
 
   async insertAtom(atom: AtomCard): Promise<void> {
+    assertPersistable(atom.origin);
     this.db.transaction(() => this.writeAtom(atom));
   }
 
   async updateAtom(atom: AtomCard): Promise<void> {
+    assertPersistable(atom.origin);
     this.db.transaction(() => this.writeAtom(atom));
   }
 
