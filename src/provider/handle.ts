@@ -1,4 +1,5 @@
 import type { JerryMemoryConfig } from "../config.js";
+import { maybeConsolidate } from "../pipeline/consolidate.js";
 import type { MemoryBackend } from "../store/repositories.js";
 import { searchAtoms } from "../recall/search.js";
 import { pathOf } from "../store/tree.js";
@@ -84,6 +85,11 @@ export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHa
         minScore,
         projectKeys,
       });
+
+      // A recall is the other moment consolidation runs at. It is throttled,
+      // and a failure here must never fail the search: the hits are already
+      // in hand.
+      await maybeConsolidate(backend, { agentId }).catch(() => null);
 
       logger.debug(
         `memory search agent=${agentId} caller=${describeAudience(context)} hits=${outcome.hits.length}`,

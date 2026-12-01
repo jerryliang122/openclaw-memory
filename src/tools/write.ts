@@ -3,6 +3,7 @@ import { Type } from "typebox";
 import type { JerryMemoryConfig } from "../config.js";
 import type { Candidate, FactKind } from "../model/types.js";
 import { classify, DEFAULT_TRIGGERS, matchTriggers, scoreImportance } from "../pipeline/extract.js";
+import { maybeConsolidate } from "../pipeline/consolidate.js";
 import { promoteCandidates } from "../pipeline/promote.js";
 import type { MemoryBackend } from "../store/repositories.js";
 import { canWrite, resolveToolScope, toolError } from "./scope.js";
@@ -117,6 +118,11 @@ export function createRememberTool(deps: WriteToolDeps) {
         agentId: scope.agentId,
         projectKeys: params.projectKeys,
       });
+
+      // A write is one of the two moments consolidation runs at. It is
+      // throttled, and a failure here must never fail the write itself: the
+      // fact is already stored.
+      await maybeConsolidate(backend, { agentId: scope.agentId }).catch(() => null);
 
       const promotedIds = result.promoted.map((atom) => atom.id);
       const mergedIds = result.merged.map((atom) => atom.id);

@@ -287,7 +287,7 @@ export function matchTriggers(text: string, triggers: readonly string[]): string
  * which outranks a preference only slightly — a preference is still a
  * preference, but "以后都用 TypeScript" changes behaviour.
  */
-const KIND_IMPORTANCE: Record<FactKind, number> = {
+export const KIND_IMPORTANCE: Record<FactKind, number> = {
   Task: 0.7,
   Decision: 0.7,
   Preference: 0.6,
