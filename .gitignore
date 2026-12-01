@@ -14,3 +14,6 @@ data/
 
 # fetched SDK type declarations (see scripts/ci/fetch-sdk-types.sh)
 .sdktypes/
+
+# parallel worker worktrees
+.worktrees/
