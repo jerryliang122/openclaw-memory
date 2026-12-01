@@ -79,3 +79,36 @@ test("the section is deterministic", () => {
   const params = { availableTools: available(TOOL_NAMES.search, TOOL_NAMES.remember) };
   assert.deepEqual(buildPromptSection(params), buildPromptSection(params));
 });
+
+test("the diary read tool is announced only when it is available", () => {
+  const without = buildPromptSection({ availableTools: available(TOOL_NAMES.search) }).join("\n");
+  assert.ok(!without.includes(TOOL_NAMES.diaryRead));
+
+  const withDiary = buildPromptSection({
+    availableTools: available(TOOL_NAMES.search, TOOL_NAMES.diaryRead),
+  }).join("\n");
+  assert.match(withDiary, /memory_diary_read/);
+  // The diary is a separate surface from the facts, and the hint says so.
+  assert.match(withDiary, /separately from the facts/i);
+});
+
+test("the prompt section never mentions the diary append tool", () => {
+  // The prompt section is shown on every turn. A hint about a *write* tool is
+  // an invitation to write on every turn, which would turn the diary into a
+  // transcript. Diary entries are written from the host's flush turn instead.
+  const lines = buildPromptSection({
+    availableTools: available(
+      TOOL_NAMES.search,
+      TOOL_NAMES.get,
+      TOOL_NAMES.tree,
+      TOOL_NAMES.remember,
+      TOOL_NAMES.forget,
+      TOOL_NAMES.journal,
+      TOOL_NAMES.diaryRead,
+      TOOL_NAMES.diaryAppend,
+    ),
+  });
+  const text = lines.join("\n");
+  assert.ok(!text.includes(TOOL_NAMES.diaryAppend));
+  assert.ok(!text.includes("memory_diary_append"));
+});
