@@ -126,6 +126,28 @@ const MIGRATIONS: Migration[] = [
       );
     `,
   },
+  {
+    version: 2,
+    sql: `
+      -- The diary is a parallel surface to the fact tree, NOT a part of it.
+      -- There is deliberately no FTS5 table for it: a diary entry is a story,
+      -- not a fact, and letting it into lexical recall would silently change
+      -- what the agent's semantic memory answers.
+      CREATE TABLE diary_entries (
+        id TEXT PRIMARY KEY,
+        agentId TEXT NOT NULL,
+        date TEXT NOT NULL,
+        text TEXT NOT NULL,
+        origin TEXT NOT NULL,
+        source TEXT NOT NULL,
+        evidence TEXT NOT NULL,
+        createdAt TEXT NOT NULL,
+        updatedAt TEXT NOT NULL
+      );
+      CREATE INDEX idx_diary_agent_date ON diary_entries(agentId, date, createdAt);
+      CREATE INDEX idx_diary_agent_origin ON diary_entries(agentId, origin);
+    `,
+  },
 ];
 
 /**

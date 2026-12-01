@@ -6,6 +6,7 @@ import type {
   AtomStatus,
   Candidate,
   CandidateState,
+  DiaryEntry,
   Episode,
   EntityPage,
   FactKind,
@@ -18,6 +19,8 @@ import { tokenize } from "../util/text.js";
 import type {
   AtomListOptions,
   AtomRepository,
+  DiaryListOptions,
+  DiaryRepository,
   EpisodeRepository,
   EventListOptions,
   EventRepository,
@@ -50,6 +53,9 @@ const PAGE_COLS =
 const PAGE_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?)";
 const JOURNAL_COLS = "(id, agentId, action, subjectId, detail, createdAt)";
 const JOURNAL_VALUES = "(?, ?, ?, ?, ?, ?)";
+const DIARY_COLS =
+  "(id, agentId, date, text, origin, source, evidence, createdAt, updatedAt)";
+const DIARY_VALUES = "(?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 // ---------------------------------------------------------------------------
 // Row <-> domain conversion helpers.
@@ -292,6 +298,34 @@ function journalValues(entry: JournalEntry): SqlValue[] {
     entry.subjectId,
     nullable(entry.detail),
     entry.createdAt,
+  ];
+}
+
+function toDiaryEntry(row: SqlRow): DiaryEntry {
+  return {
+    id: asString(row.id),
+    agentId: asString(row.agentId),
+    date: asString(row.date),
+    text: asString(row.text),
+    origin: asString(row.origin) as MemoryOrigin,
+    source: asString(row.source) as DiaryEntry["source"],
+    evidence: decodeArray(row.evidence),
+    createdAt: asString(row.createdAt),
+    updatedAt: asString(row.updatedAt),
+  };
+}
+
+function diaryValues(entry: DiaryEntry): SqlValue[] {
+  return [
+    entry.id,
+    entry.agentId,
+    entry.date,
+    entry.text,
+    entry.origin,
+    entry.source,
+    encodeArray(entry.evidence),
+    entry.createdAt,
+    entry.updatedAt,
   ];
 }
 
@@ -697,6 +731,99 @@ class SqliteJournalRepository implements JournalRepository {
   }
 }
 
+/**
+ * L5 repository: the diary.
+ *
+ * The diary is deliberately **not** in the FTS5 index. A diary entry is a
+ * story, not a fact; letting it into lexical recall would silently change
+ * what the agent's semantic memory answers.
+ */
+class SqliteDiaryRepository implements DiaryRepository {
+  private readonly db: SqliteDatabase;
+
+  constructor(db: SqliteDatabase) {
+    this.db = db;
+  }
+
+  async insert(entry: DiaryEntry): Promise<void> {
+    // The provenance gate lives inside the repository, so no call site can
+    // write tainted content by forgetting to check first.
+    assertPersistable(entry.origin);
+    this.db.run(
+      `INSERT OR REPLACE INTO diary_entries ${DIARY_COLS} VALUES ${DIARY_VALUES}`,
+      ...diaryValues(entry),
+    );
+  }
+
+  async update(entry: DiaryEntry): Promise<void> {
+    assertPersistable(entry.origin);
+    this.db.run(
+      `UPDATE diary_entries SET date = ?, text = ?, origin = ?, source = ?, evidence = ?, createdAt = ?, updatedAt = ? WHERE id = ? AND agentId = ?`,
+      entry.date,
+      entry.text,
+      entry.origin,
+      entry.source,
+      encodeArray(entry.evidence),
+      entry.createdAt,
+      entry.updatedAt,
+      entry.id,
+      entry.agentId,
+    );
+  }
+
+  async get(agentId: string, id: string): Promise<DiaryEntry | null> {
+    const row = this.db.get(
+      `SELECT * FROM diary_entries WHERE id = ? AND agentId = ?`,
+      id,
+      agentId,
+    );
+    return row ? toDiaryEntry(row) : null;
+  }
+
+  async list(agentId: string, options: DiaryListOptions = {}): Promise<DiaryEntry[]> {
+    const clauses = ["agentId = ?"];
+    const params: SqlValue[] = [agentId];
+    if (options.dateFrom) {
+      clauses.push("date >= ?");
+      params.push(options.dateFrom);
+    }
+    if (options.dateTo) {
+      clauses.push("date <= ?");
+      params.push(options.dateTo);
+    }
+    if (options.origin) {
+      clauses.push("origin = ?");
+      params.push(options.origin);
+    }
+    // A diary is read backwards by default; within one date the entries follow
+    // the same direction, so a single day read with `asc` is chronological.
+    const direction = options.order === "asc" ? "ASC" : "DESC";
+    let sql = `SELECT * FROM diary_entries WHERE ${clauses.join(" AND ")} ORDER BY date ${direction}, createdAt ${direction}`;
+    if (options.limit) {
+      sql += " LIMIT ?";
+      params.push(options.limit);
+    }
+    return this.db.all(sql, ...params).map(toDiaryEntry);
+  }
+
+  async delete(agentId: string, id: string): Promise<boolean> {
+    const result = this.db.run(
+      `DELETE FROM diary_entries WHERE id = ? AND agentId = ?`,
+      id,
+      agentId,
+    );
+    return result.changes > 0;
+  }
+
+  async count(agentId: string): Promise<number> {
+    const row = this.db.get(
+      `SELECT COUNT(*) AS n FROM diary_entries WHERE agentId = ?`,
+      agentId,
+    );
+    return asNumber(row?.n);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Backend.
 // ---------------------------------------------------------------------------
@@ -708,6 +835,7 @@ export class SqliteBackend implements MemoryBackend {
   readonly episodes: EpisodeRepository;
   readonly pages: PageRepository;
   readonly journal: JournalRepository;
+  readonly diary: DiaryRepository;
 
   private readonly db: SqliteDatabase;
   private readonly mirrorPath: string;
@@ -721,6 +849,7 @@ export class SqliteBackend implements MemoryBackend {
     this.episodes = new SqliteEpisodeRepository(this.db);
     this.pages = new SqlitePageRepository(this.db);
     this.journal = new SqliteJournalRepository(this.db);
+    this.diary = new SqliteDiaryRepository(this.db);
   }
 
   async replayEventsFromMirror(): Promise<number> {
