@@ -318,10 +318,99 @@ export function describeBackendContract(
         makeAtom({ id: "atom-1", agentId: "agent-a", text: "jerry 决定用树投影" }),
       );
 
-      // The atom is findable; the diary entry is not.
+      // The fact index knows nothing about the diary.
       const matches = await backend.atoms.matchAtoms("agent-a", "投影");
       assert.equal(matches.length, 1);
       assert.equal(matches[0]?.atomId, "atom-1");
+
+      // And the diary index knows nothing about the facts.
+      const diaryMatches = await backend.diary.matchDiary("agent-a", "投影");
+      assert.equal(diaryMatches.length, 1);
+      assert.equal(diaryMatches[0]?.entryId, "diary-1");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary index tracks the diary table`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "今天跑了端到端测试" }),
+      );
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-2", agentId: "agent-a", text: "昨天修了树投影" }),
+      );
+
+      const indexed = await backend.diary.listIndexedDiaryIds("agent-a");
+      const stored = (await backend.diary.list("agent-a")).map((entry) => entry.id);
+      assert.deepEqual([...indexed].sort(), [...stored].sort());
+
+      // A CJK query must match through the shared tokenizer.
+      const matches = await backend.diary.matchDiary("agent-a", "端到端");
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0]?.entryId, "diary-1");
+
+      // Another agent's entries are invisible to the index.
+      assert.equal((await backend.diary.matchDiary("agent-b", "端到端")).length, 0);
+      assert.deepEqual(await backend.diary.listIndexedDiaryIds("agent-b"), []);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary search can be restricted to a date range`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "d-1", agentId: "agent-a", date: "2026-01-01", text: "一月写的日记" }),
+      );
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "d-2", agentId: "agent-a", date: "2026-02-01", text: "二月写的日记" }),
+      );
+
+      // The shared token 「日记」 appears in both, so only the date range can
+      // tell them apart.
+      const all = await backend.diary.matchDiary("agent-a", "日记");
+      assert.equal(all.length, 2);
+
+      const ranged = await backend.diary.matchDiary("agent-a", "日记", {
+        dateFrom: "2026-02-01",
+        dateTo: "2026-02-28",
+      });
+      assert.equal(ranged.length, 1);
+      assert.equal(ranged[0]?.entryId, "d-2");
+
+      const upper = await backend.diary.matchDiary("agent-a", "日记", { dateTo: "2026-01-31" });
+      assert.equal(upper.length, 1);
+      assert.equal(upper[0]?.entryId, "d-1");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: updating and deleting a diary entry keeps the index in step`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "旧内容" }),
+      );
+      assert.equal((await backend.diary.matchDiary("agent-a", "旧内容")).length, 1);
+
+      // The new text is searchable; the old text is not. The two texts share
+      // no character, because the CJK tokenizer emits single characters as
+      // well as bigrams — sharing even one character would be a match.
+      await backend.diary.update(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "新章节" }),
+      );
+      assert.equal((await backend.diary.matchDiary("agent-a", "新章节")).length, 1);
+      assert.equal((await backend.diary.matchDiary("agent-a", "旧内容")).length, 0);
+      assert.deepEqual(await backend.diary.listIndexedDiaryIds("agent-a"), ["diary-1"]);
+
+      // A deleted entry leaves the index too.
+      assert.equal(await backend.diary.delete("agent-a", "diary-1"), true);
+      assert.equal((await backend.diary.matchDiary("agent-a", "新章节")).length, 0);
+      assert.deepEqual(await backend.diary.listIndexedDiaryIds("agent-a"), []);
     } finally {
       await cleanup();
     }
