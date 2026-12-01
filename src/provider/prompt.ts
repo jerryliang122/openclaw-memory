@@ -54,6 +54,23 @@ export const buildPromptSection: MemoryPromptSectionBuilder = (params) => {
     lines.push("memory_journal lists the audit trail of what was stored, merged, or retired and when.");
   }
 
+  // The diary is mentioned for **reading only**.
+  //
+  // The append tool is deliberately not hinted here: the prompt section is
+  // shown on every turn, and a hint about a write tool is an invitation to
+  // write. Diary entries are written from the host's flush turn (before
+  // context compression), where the model still has the whole conversation in
+  // front of it. A diary that the model fills on every ordinary turn would be
+  // a transcript, not a memory.
+  if (has(TOOL_NAMES.diaryRead)) {
+    lines.push(
+      "This agent also keeps a diary: a dated, narrative record of what happened each day, kept separately from the facts above.",
+      "Use memory_diary_read when the question is about what happened rather than what is true — today, this week, what we discussed, what was left unfinished.",
+      "It returns a directory of entries first; pass the ids you want to read the full text of an entry.",
+      "Older entries fade from this search over time; when you need a specific day, ask for it by date instead.",
+    );
+  }
+
   if (lines.length === 0) {
     return [];
   }
