@@ -106,6 +106,12 @@ openclaw plugins inspect jerry-memory --runtime --json
 支持 OpenClaw `>= 2026.11.10`（含 11.13 与 12.1-beta.x）。详见
 [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md)。
 
+## 工作方式
+
+- **Issue 驱动**：所有计划、任务、决策都走 GitHub Issues，不写在聊天里。标签体系（`type:` / `area:` / `phase:` / `status:` / `priority:`）见 [AGENTS.md](AGENTS.md)。
+- **CI 验证**：本机资源小，完整验证在 GitHub Actions 上跑（三个宿主版本的类型自检 + 构建 + manifest 校验）。本地只做 `npm run typecheck`。
+- **路线图**：issue #1–#10 按 phase-0 → phase-4 排列；方案见 [docs/ADOPT-OCTOP-PLAN.md](docs/ADOPT-OCTOP-PLAN.md)。
+
 ## 当前状态
 
 这是**骨架**：类型与契约已对齐真实 SDK，但检索仍是本地词法打分，没有向量检索、
