@@ -1,0 +1,244 @@
+# 纯 TS 移植设计（jerry-memory 自主实现）
+
+决策：**不依赖 octop-memory 的 Python 运行时**，在 TypeScript 里自主实现它的记忆模型，
+并自己长期维护。上游 octop-memory 从"运行时依赖"降级为"**设计参考与对照基线**"。
+
+关联：ADR-001（见 `docs/ADOPT-OCTOP-PLAN.md`）｜ issue #2（决策，已关闭）、#18（本文落地的记录 issue）、#1（对照基线）、#11–#17（实施）
+
+---
+
+## 一、为什么这条路可行（三个已验证的技术前提）
+
+| 前提 | 状态 | 说明 |
+| --- | --- | --- |
+| SQLite FTS5 可用且**零原生依赖** | ✅ 已在本机验证 | Node 24 内置 `node:sqlite`（SQLite 3.53.4）**自带 FTS5**，`node --experimental-sqlite` 都不需要。不用 `better-sqlite3`，不用编译 |
+| TypeScript 严格模式够用 | ✅ 已验证 | 三个宿主版本（11.10 / 11.13 / 12.1-beta.3）类型自检全绿 |
+| 上游模型可读 | ✅ | octop 是 MIT，GLOSSARY / PROJECT_MAP / ADR 公开，我们按设计复刻而非抄代码 |
+
+**结论**：移植的难点不在存储和检索，在于**记忆生命周期语义**（抽取/晋升/冲突替换/巩固）。
+这部分我们按上游的设计意图自己实现。
+
+## 二、移植范围：上游六层 → 我们的模块
+
+| 上游 | 我们的对应 | 模块 |
+| --- | --- | --- |
+| `RawEvent` (L0) | 会话原文事件 | `src/store/events.ts` |
+| `Candidate` (L1) | 抽取候选，待晋升 | `src/store/atoms.ts`（candidate 表） |
+| `AtomCard` (L2) | **规范化事实**（含 supersede 链） | `src/store/atoms.ts` |
+| `Episode` (L2.5) | **root 节点 = 一件交代的事** | `src/store/episodes.ts` |
+| `EntityPage` (L3) | **branch 节点 = 主题/方面** | `src/store/pages.ts` |
+| `journal` (L4) | 决策与生命周期审计 | `src/store/journal.ts` |
+| `root→branch→leaf` | **我们的树** | `src/store/tree.ts`（投影） |
+| 抽取 / 晋升 / 巩固 | 流水线 | `src/pipeline/` |
+| 召回 / 排序 | 检索 | `src/recall/` |
+
+**不移植**（明确裁剪，避免变成无止境的复刻）：
+
+- LLM 抽取（上游接 LLMClient 做语义抽取）→ 我们先用**规则抽取**（社区路线 A），LLM 作为可选增强（M6）
+- 实体消歧的后台 dream 审核 → 简化为"同名实体进入 review 队列"
+- 向量检索 → 上游自己都标 experimental，我们保持 `lexicalOnly` 优先
+- PostgreSQL 后端 → 只做 SQLite（个人助理单机场景）
+- LangGraph checkpoint / 跨宿主 MCP server / token 签发 → 与本插件无关
+
+## 三、数据模型（TS）
+
+```ts
+/** L0 不可变原始证据 */
+type RawEvent = {
+  id: string;
+  agentId: string;
+  sessionKey: string;
+  threadId?: string;
+  role: "user" | "assistant";
+  text: string;
+  turnRef?: string;
+  createdAt: string;
+};
+
+/** L1 抽取候选，待晋升 */
+type Candidate = {
+  id: string;
+  agentId: string;
+  text: string;
+  kind: "Fact" | "Preference" | "Decision" | "Task";
+  evidence: string[];          // RawEvent id 列表
+  aliases?: string[];
+  triggers?: string[];
+  importance?: number;         // 0..1
+  origin: "owner" | "agent" | "untrusted";
+  state: "pending" | "promoted" | "merged" | "dropped";
+  createdAt: string;
+};
+
+/** L2 规范化事实。修正 = 追加后继 + 旧卡 superseded */
+type AtomCard = {
+  id: string;
+  agentId: string;
+  text: string;
+  kind: Candidate["kind"];
+  origin: Candidate["origin"];
+  importance: number;
+  aliases: string[];
+  triggers: string[];
+  projectKeys: string[];
+  status: "active" | "superseded" | "retired";
+  supersedes?: string;
+  supersededBy?: string;
+  evidence: string[];
+  revision: string;
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** L2.5 事件记忆 = root 节点 = 一件交代的事 */
+type Episode = {
+  id: string;
+  agentId: string;
+  title: string;
+  summary?: string;
+  threadId?: string;
+  state: "open" | "done" | "archived";
+  createdAt: string;
+  updatedAt: string;
+};
+
+/** L3 实体/主题聚合页 = branch 节点 */
+type EntityPage = {
+  id: string;
+  agentId: string;
+  key: string;                  // 主题键
+  title: string;
+  summary?: string;
+  atomIds: string[];
+  version: number;
+  generatedAt: string;
+};
+
+/** L4 审计账 */
+type JournalEntry = {
+  id: string;
+  agentId: string;
+  action: "promote" | "merge" | "supersede" | "retire" | "page_regen" | "reject";
+  subjectId: string;
+  detail?: string;
+  createdAt: string;
+};
+
+/** 树视图投影：root=Episode，branch=EntityPage/主题，leaf=AtomCard */
+type MemoryNode = {
+  id: string;
+  kind: "root" | "branch" | "leaf";
+  parentId?: string;
+  title: string;
+  path: string[];
+  body?: string;
+  atom?: AtomCard;
+  importance?: number;
+  createdAt: string;
+  updatedAt: string;
+};
+```
+
+## 四、存储方案
+
+```
+~/.openclaw/jerry-memory/
+├── memory.sqlite          # node:sqlite，WAL 模式
+├── events.jsonl           # L0 事件日志（可读、可导出、灾难恢复用）
+└── export/                # 导出包（后续支持 .hmpkg 类似的格式）
+```
+
+- **sqlite**：主存储。表 `events` / `candidates` / `atoms` / `episodes` / `pages` / `journal`，
+  外加 FTS5 虚表 `atoms_fts`（内容 = text + aliases + triggers）。
+- **jsonl**：L0 事件的镜像，人类可读、`cat` 就能看，崩溃后可重放重建 sqlite。
+- **每 agent 隔离**：所有表带 `agentId` 列，索引前缀一律以 `agentId` 打头（与上游 `namespace` 思路一致，但我们用 agentId 做主隔离键）。
+
+> 写操作走单事务：`node:sqlite` 的 `DatabaseSync` 是同步 API，正好满足"写入与索引更新原子化"。
+
+## 五、算法（自己实现的部分）
+
+### 5.1 抽取（`src/pipeline/extract.ts`）
+
+默认**规则抽取**（社区路线 A，官方 memory-lancedb 同款思路）：
+
+- 只取 `role === "user"` 的文本（"用户说的"是事实，"模型说的"只是意见）
+- 触发词表（zh/en/ja/ko）+ 自定义触发词
+- 长度门槛：≥10 字符（CJK 更宽松）
+- 拒绝：信封残渣、疑似 prompt injection、markdown 列表倾泻、emoji 刷屏
+- 分类：`Preference` / `Decision` / `Task` / `Fact`（正则）
+
+可选增强（M6）：接 host 的模型做语义抽取，产出同构的 `Candidate`。
+
+### 5.2 晋升（`src/pipeline/promote.ts`）
+
+- **去重**：FTS5 精确匹配 → 相似度阈值 → LLM 语义判定（可选）
+- **冲突替换**：同 key 的新事实 → 旧 atom `superseded` + 新 atom `supersedes=旧`，旧值退出召回但历史可见
+- **合并**：`profile`/`Fact` 类同义合并；`Task`/`Decision` 只追加
+- **实体消歧**：同名不同类 → 进 review 队列，不自动合并
+- 每次晋升/合并/替换都写 `journal`
+
+### 5.3 巩固（`src/pipeline/consolidate.ts`）
+
+- 按主题/项目聚合活跃 atom → 生成/更新 `EntityPage`（版本化、可再生成）
+- 过期任务状态衰减、可归档 episode
+- **只在被召回/被写入时触发**，不做后台定时任务（个人助理单机，无需 dreaming 常驻）
+
+### 5.4 召回（`src/recall/`）
+
+- **打分**：`score = relevance × recencyDecay × importance`
+  - relevance：FTS5 BM25 归一化 + CJK bigram 匹配（社区共识：CJK 需要 bigram）
+  - recencyDecay：指数衰减，可配半衰期
+  - importance：来自 atom
+- **index-first 注入**：先渲染目录（标题 + 触发词 + 重要度 + path），模型点单再取正文
+  （talewell 的做法：错塞 5 条比漏 5 条伤害更大）
+- **不做主动召回**：只在 `promptBuilder` 里注入工具指引（`tool_hint` 模式），与我们的决策一致
+
+## 六、与 OpenClaw 契约的映射
+
+| OpenClaw 表面 | 我们的实现 |
+| --- | --- |
+| `api.registerMemoryCapability({ providerRuntime })` | `src/provider/runtime.ts` 改为接新 store |
+| `provider.search()` | FTS5 + 打分 + scope 过滤（agentId / projectKeys） |
+| `provider.get()` | 按 atom id / path 取正文，支持 `revision` 校验 |
+| `provider.candidates({kind:"project"})` | 从活跃 atom 聚合项目键 |
+| `capability.promptBuilder` | `tool_hint` 模式：注入工具指引 + 树模型说明 |
+| `capability.providerFlushPlanResolver` | tools arm：`memory_remember` + `memory_recall` |
+| 工具 | `memory_search` / `memory_get` / `memory_tree` / `memory_remember` / `memory_forget` / `memory_journal` |
+
+**必须守住的契约**（已在前几个 issue 固化）：
+
+- 读要宽写要严：`conversation` audience 可读不可写，写入需 `owner-private`
+- 拒绝不能伪装成空结果：`get()` 明确 `not_found`，越权抛错
+- `origin: "untrusted"` 结构性拒收
+- 记忆按**不可信历史数据**注入 + 转义
+
+## 七、里程碑
+
+| 里程碑 | 内容 | 验收 | issue |
+| --- | --- | --- | --- |
+| **M0 存储底座** | `node:sqlite` + FTS5 + schema + migration + 事件日志镜像 | 建库、写入、FTS 检索、崩溃可重放 | #11 |
+| **M1 事件与原子** | L0 落库 → 规则抽取 → 晋升（去重/冲突替换）→ journal | 三件真实交代的事，事实正确落库，修正走 supersede | #12 |
+| **M2 树投影** | Episode(root) / EntityPage(branch) / leaf(atom) + `memory_tree` | `memory_tree` 能列出"事情 → 方面 → 事实" | #13 |
+| **M3 召回** | 打分管线 + `memory_search` / `memory_get` + index-first 渲染 + `promptBuilder` | 召回命中正确、注入不含原始会话 | #14 |
+| **M4 切换** | provider runtime 切到新 store；工具面补齐；旧 JSONL 路径下线 | 插件以新 store 接管 memory slot | #15 |
+| **M5 生产化** | 导入导出、doctor、运维 CLI、降级演练 | 导出再导入等价；doctor 报健康状态 | #9 |
+| **M6 可选增强** | LLM 抽取、实体消歧 review、向量检索 | 可插拔开关，默认关闭 | #16 |
+
+## 八、上游同步流程（自己维护的关键）
+
+不依赖上游，但**要跟踪上游的模型演进**，否则会悄悄落后。做法：
+
+1. `docs/UPSTREAM-TRACEABILITY.md`：列出**我们采纳了上游的哪些设计决策**、对应上游的哪个文件/ADR
+2. 每次 octop 发版（他们基本每周）→ 机器人/人工看 CHANGELOG，只有当它改了**语义**（不是实现）时才更新对照表
+3. 我们自己的设计变更走 `docs/adr/`（ADR-002、ADR-003…），与上游解耦
+4. **我们比上游多做的**（树语义映射、origin 三档、index-first 注入、纯 TS）要写清楚，避免被上游"纠正"时误改
+
+## 九、风险
+
+| 风险 | 对策 |
+| --- | --- |
+| 复刻范围失控（做成半个 octop） | 第二节的"不移植"清单是硬边界；每个里程碑都有验收 |
+| `node:sqlite` 仍是实验性 API | 封装在 `src/store/db.ts` 一层里，接口稳定即可替换；必要时退化为纯 JS 索引 |
+| 规则抽取召回率低 | M6 的 LLM 抽取作为**同构替换**（都产出 `Candidate`），不推翻前面的设计 |
+| 自己维护 = 自己踩坑 | 上游的 CHANGELOG 是最好的踩坑清单来源，定期读（issue #17） |
+| 树模型与"事实"模型混用导致语义混乱 | `MemoryNode` 只是**投影**，事实只住在 `AtomCard`（上游同款约束） |

@@ -73,7 +73,7 @@ jerry-memory — Jerry 个人专属的 OpenClaw 长时记忆插件（`kind: "mem
 | --- | --- | --- |
 | `type:` | `type:feature` `type:research` `type:docs` `type:chore` `type:bug` | 工作性质 |
 | `area:` | `area:sdk-compat` `area:provider` `area:store` `area:tools` `area:bridge` `area:ci` `area:docs` | 涉及模块 |
-| `phase:` | `phase-0` `phase-1` `phase-2` `phase-3` `phase-4` | 所属阶段（见 `docs/ADOPT-OCTOP-PLAN.md`） |
+| `phase:` | `phase-0` `phase-1` `phase-2` `phase-3` `phase-4` | 所属阶段：0=决策与基线，1=M0–M2 存储与模型，2=M3–M4 召回与切换，3=M5 生产化，4=M6 可选增强（见 `docs/TS-PORT-DESIGN.md`） |
 | `status:` | `status:needs-decision` `status:ready` `status:in-progress` `status:blocked` | 推进状态 |
 | `priority:` | `priority:p0` `priority:p1` `priority:p2` | 优先级 |
 
@@ -105,6 +105,17 @@ gh pr create --title "..." --body "...\n\nCloses #123"
 - 合并前 CI 必须全绿（含三个宿主版本的类型自检）
 - 一个 PR 只解决一个 issue；范围外的改动拆成新 issue
 
+## 架构决策（不要推翻）
+
+- **ADR-001：不依赖 octop-memory 的 Python 运行时。** 我们在 TypeScript 里自主实现它的记忆模型
+  （六层：事件 → 候选 → 事实原子 → 事件记忆 → 实体页 → 审计账），自己长期维护。
+  上游 octop-memory 只作为**设计参考与开发期对照基线**，不是运行时依赖，不进 CI 必需路径。
+  详见 `docs/ADOPT-OCTOP-PLAN.md` 与 `docs/TS-PORT-DESIGN.md`。
+- **不做主动召回。** 由 `promptBuilder` 以 `tool_hint` 模式注入工具指引，让模型自行调用记忆工具。
+- **存储用 Node 内置 `node:sqlite`（自带 FTS5）**，不引入原生扩展、不依赖 Python。
+- **事实只住在事实原子表**；树只是投影，一处事实不多处复制。
+- 后续新增设计决策写进 `docs/adr/`，编号递增（ADR-002 起）。
+
 ## Security
 
 - 绝不提交密钥：`.env` 在 `.gitignore`；配置里只用 SecretRef
@@ -121,4 +132,5 @@ gh pr create --title "..." --body "...\n\nCloses #123"
 | `docs/COMMUNITY-REPORT.md` | 社区记忆生态调研（25+ npm 包 / 381 仓库） |
 | `docs/MEMORY-MODELS.md` | 各项目对"记忆"的定义对照 |
 | `docs/OCTOP-TREE-MODEL.md` | octop-memory 的树形模型研读 |
-| `docs/ADOPT-OCTOP-PLAN.md` | 吸收 octop-memory 的方案与分阶段计划 |
+| `docs/ADOPT-OCTOP-PLAN.md` | 吸收 octop-memory 的方案（**含 ADR-001：已决策走纯 TS 移植**） |
+| `docs/TS-PORT-DESIGN.md` | **当前执行文档**：纯 TS 移植的数据模型、存储、算法、里程碑 M0–M6 |
