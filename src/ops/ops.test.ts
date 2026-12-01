@@ -1,0 +1,470 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  SNAPSHOT_VERSION,
+  exportSnapshot,
+  importSnapshot,
+  parseSnapshot,
+} from "./snapshot.js";
+import type { MemorySnapshot } from "./snapshot.js";
+import { runDoctor } from "./doctor.js";
+import type { DoctorCheck } from "./doctor.js";
+import { createInMemoryBackend } from "../store/in-memory-backend.js";
+import type { AtomRepository, MemoryBackend } from "../store/repositories.js";
+import {
+  makeAtom,
+  makeEpisode,
+  makeJournalEntry,
+  makePage,
+  makeRawEvent,
+  T0,
+  T1,
+} from "../store/fixtures.js";
+import type {
+  AtomCard,
+  Episode,
+  EntityPage,
+  JournalEntry,
+  RawEvent,
+} from "../model/types.js";
+import { PERSISTABLE_ORIGINS } from "../store/provenance.js";
+import { attachAtom } from "../store/tree.js";
+
+/**
+ * Production-operations tests (snapshot export/import and the doctor).
+ *
+ * These are the acceptance checks for backup and diagnosis: a snapshot must
+ * be complete, agent-scoped, replayable, and unable to launder tainted
+ * provenance; the doctor must separate broken recall from untidy state.
+ */
+
+const AGENT = "agent-a";
+const OTHER_AGENT = "agent-b";
+
+type Seed = {
+  atoms: AtomCard[];
+  episodes: Episode[];
+  pages: EntityPage[];
+  journal: JournalEntry[];
+  events: RawEvent[];
+};
+
+async function withBackend(fn: (backend: MemoryBackend) => Promise<void>): Promise<void> {
+  const backend = createInMemoryBackend();
+  try {
+    await fn(backend);
+  } finally {
+    await backend.close();
+  }
+}
+
+/** Round-trip and cross-agent tests need two independent stores. */
+async function withTwoBackends(
+  fn: (source: MemoryBackend, target: MemoryBackend) => Promise<void>,
+): Promise<void> {
+  const source = createInMemoryBackend();
+  const target = createInMemoryBackend();
+  try {
+    await fn(source, target);
+  } finally {
+    await source.close();
+    await target.close();
+  }
+}
+
+/** One of every record type, including a superseded atom for count checks. */
+async function seed(backend: MemoryBackend, agentId: string, prefix: string): Promise<Seed> {
+  const atoms: AtomCard[] = [
+    makeAtom({
+      id: `${prefix}-atom-1`,
+      agentId,
+      text: `${prefix} prefers mild food`,
+      importance: 0.7,
+      projectKeys: ["diet"],
+      status: "active",
+      createdAt: T0,
+      updatedAt: T0,
+    }),
+    makeAtom({
+      id: `${prefix}-atom-2`,
+      agentId,
+      text: `${prefix} used to like spicy food`,
+      importance: 0.3,
+      projectKeys: ["diet"],
+      status: "superseded",
+      createdAt: T0,
+      updatedAt: T1,
+    }),
+  ];
+  const episodes: Episode[] = [
+    makeEpisode({
+      id: `${prefix}-episode-1`,
+      agentId,
+      title: `${prefix} restaurant booking`,
+      createdAt: T0,
+      updatedAt: T1,
+    }),
+  ];
+  const pages: EntityPage[] = [
+    makePage({
+      id: `${prefix}-page-1`,
+      agentId,
+      key: `${prefix}-diet`,
+      title: `${prefix} diet`,
+      episodeId: `${prefix}-episode-1`,
+      atomIds: [`${prefix}-atom-1`],
+      generatedAt: T0,
+    }),
+  ];
+  const journal: JournalEntry[] = [
+    makeJournalEntry({ id: `${prefix}-journal-1`, agentId, createdAt: T0 }),
+    makeJournalEntry({ id: `${prefix}-journal-2`, agentId, action: "page_regen", createdAt: T1 }),
+  ];
+  const events: RawEvent[] = [
+    makeRawEvent({ id: `${prefix}-event-1`, agentId, createdAt: T0 }),
+    makeRawEvent({ id: `${prefix}-event-2`, agentId, createdAt: T1 }),
+  ];
+
+  for (const atom of atoms) await backend.atoms.insertAtom(atom);
+  for (const episode of episodes) await backend.episodes.insert(episode);
+  for (const page of pages) await backend.pages.upsert(page);
+  for (const entry of journal) await backend.journal.append(entry);
+  for (const event of events) await backend.events.append(event);
+
+  return { atoms, episodes, pages, journal, events };
+}
+
+/** Repository listing order is not part of the contract, so compare id sets. */
+function idsOf(records: Array<{ id: string }>): string[] {
+  return records.map((record) => record.id).sort();
+}
+
+/** Only the semantic fields of a fact matter across an export/import boundary. */
+function atomShape(atoms: AtomCard[]): Array<Pick<AtomCard, "id" | "text" | "status" | "importance" | "projectKeys">> {
+  return [...atoms]
+    .sort((left, right) => left.id.localeCompare(right.id))
+    .map(({ id, text, status, importance, projectKeys }) => ({
+      id,
+      text,
+      status,
+      importance,
+      projectKeys,
+    }));
+}
+
+function checkNamed(checks: DoctorCheck[], name: string): DoctorCheck {
+  const check = checks.find((candidate) => candidate.name === name);
+  assert.ok(check, `doctor check "${name}" is missing`);
+  return check;
+}
+
+/**
+ * A backend whose lexical index disagrees with the atom table by one id.
+ * Delegating each repository method explicitly keeps the wrapper a valid
+ * MemoryBackend without relying on prototype tricks.
+ */
+function withExtraIndexedId(backend: MemoryBackend, extraId: string): MemoryBackend {
+  const atoms: AtomRepository = {
+    insertCandidate: (candidate) => backend.atoms.insertCandidate(candidate),
+    updateCandidateState: (agentId, id, state) => backend.atoms.updateCandidateState(agentId, id, state),
+    listCandidates: (agentId, state) => backend.atoms.listCandidates(agentId, state),
+    getCandidate: (agentId, id) => backend.atoms.getCandidate(agentId, id),
+    insertAtom: (atom) => backend.atoms.insertAtom(atom),
+    updateAtom: (atom) => backend.atoms.updateAtom(atom),
+    getAtom: (agentId, id) => backend.atoms.getAtom(agentId, id),
+    listAtoms: (agentId, options) => backend.atoms.listAtoms(agentId, options),
+    matchAtoms: (agentId, query, options) => backend.atoms.matchAtoms(agentId, query, options),
+    listIndexedAtomIds: async (agentId) => [
+      ...(await backend.atoms.listIndexedAtomIds(agentId)),
+      extraId,
+    ],
+  };
+  return {
+    events: backend.events,
+    atoms,
+    episodes: backend.episodes,
+    pages: backend.pages,
+    journal: backend.journal,
+    replayEventsFromMirror: () => backend.replayEventsFromMirror(),
+    close: () => backend.close(),
+  };
+}
+
+test("exportSnapshot returns every record of one agent and nothing from another agent", async () => {
+  await withBackend(async (backend) => {
+    const own = await seed(backend, AGENT, "own");
+    await seed(backend, OTHER_AGENT, "foreign");
+
+    const snapshot = await exportSnapshot(backend, AGENT);
+
+    assert.deepEqual(idsOf(snapshot.atoms), idsOf(own.atoms));
+    assert.deepEqual(idsOf(snapshot.episodes), idsOf(own.episodes));
+    assert.deepEqual(idsOf(snapshot.pages), idsOf(own.pages));
+    assert.deepEqual(idsOf(snapshot.journal), idsOf(own.journal));
+    assert.deepEqual(idsOf(snapshot.events), idsOf(own.events));
+
+    const records = [
+      ...snapshot.atoms,
+      ...snapshot.episodes,
+      ...snapshot.pages,
+      ...snapshot.journal,
+      ...snapshot.events,
+    ];
+    assert.ok(records.length > 0);
+    assert.ok(records.every((record) => record.agentId === AGENT));
+    assert.ok(!records.some((record) => record.id.startsWith("foreign-")));
+  });
+});
+
+test("exportSnapshot stamps the format version, the agent id and an export time", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+
+    const snapshot = await exportSnapshot(backend, AGENT);
+
+    assert.equal(snapshot.version, SNAPSHOT_VERSION);
+    assert.equal(SNAPSHOT_VERSION, 1);
+    assert.equal(snapshot.agentId, AGENT);
+    assert.equal(typeof snapshot.exportedAt, "string");
+    assert.ok(snapshot.exportedAt.length > 0);
+  });
+});
+
+test("a snapshot round trips into a fresh store with identical facts", async () => {
+  await withTwoBackends(async (source, target) => {
+    const own = await seed(source, AGENT, "own");
+    const snapshot = await exportSnapshot(source, AGENT);
+
+    const result = await importSnapshot(target, snapshot);
+    const imported = await target.atoms.listAtoms(AGENT);
+
+    assert.equal(result.atoms, own.atoms.length);
+    assert.equal(imported.length, own.atoms.length);
+    assert.deepEqual(atomShape(imported), atomShape(own.atoms));
+  });
+});
+
+test("importing the same snapshot twice leaves the same facts", async () => {
+  await withTwoBackends(async (source, target) => {
+    await seed(source, AGENT, "own");
+    const snapshot = await exportSnapshot(source, AGENT);
+
+    await importSnapshot(target, snapshot);
+    const first = await target.atoms.listAtoms(AGENT);
+    const secondResult = await importSnapshot(target, snapshot);
+    const second = await target.atoms.listAtoms(AGENT);
+
+    assert.equal(secondResult.atoms, snapshot.atoms.length);
+    assert.equal(second.length, first.length);
+    assert.deepEqual(atomShape(second), atomShape(first));
+    assert.equal((await target.journal.list(AGENT)).length, snapshot.journal.length);
+    assert.equal((await target.events.list(AGENT)).length, snapshot.events.length);
+  });
+});
+
+test("importSnapshot can write a snapshot under a different agent id", async () => {
+  await withTwoBackends(async (source, target) => {
+    await seed(source, AGENT, "own");
+    const snapshot = await exportSnapshot(source, AGENT);
+
+    const result = await importSnapshot(target, snapshot, { agentId: OTHER_AGENT });
+    const imported = await target.atoms.listAtoms(OTHER_AGENT);
+
+    assert.equal(result.atoms, snapshot.atoms.length);
+    assert.equal(imported.length, snapshot.atoms.length);
+    assert.ok(imported.every((atom) => atom.agentId === OTHER_AGENT));
+    assert.deepEqual(await target.atoms.listAtoms(AGENT), []);
+    assert.deepEqual(idsOf(imported), idsOf(snapshot.atoms));
+  });
+});
+
+test("importSnapshot refuses untrusted atoms instead of bypassing the provenance gate", async () => {
+  await withBackend(async (backend) => {
+    // The gate's allowlist is the reason the import path may not launder taint.
+    assert.equal(Object.hasOwn(PERSISTABLE_ORIGINS, "untrusted"), false);
+
+    const trusted = makeAtom({ id: "atom-trusted", agentId: AGENT, origin: "owner" });
+    const tainted = makeAtom({ id: "atom-untrusted", agentId: AGENT, origin: "untrusted" });
+    const snapshot: MemorySnapshot = {
+      version: SNAPSHOT_VERSION,
+      exportedAt: T0,
+      agentId: AGENT,
+      atoms: [trusted, tainted],
+      episodes: [],
+      pages: [],
+      journal: [],
+      events: [],
+    };
+
+    const result = await importSnapshot(backend, snapshot);
+
+    assert.equal(result.skipped, 1);
+    assert.equal(result.atoms, 1);
+    assert.equal(await backend.atoms.getAtom(AGENT, tainted.id), null);
+    const stored = await backend.atoms.getAtom(AGENT, trusted.id);
+    assert.ok(stored);
+    assert.equal(stored.text, trusted.text);
+  });
+});
+
+test("pages land after facts: every imported page reference resolves", async () => {
+  await withTwoBackends(async (source, target) => {
+    const episode = makeEpisode({ id: "ep-diet", agentId: AGENT, title: "diet" });
+    const first = makeAtom({ id: "atom-diet-1", agentId: AGENT, text: "no chili", projectKeys: ["diet"] });
+    const second = makeAtom({ id: "atom-diet-2", agentId: AGENT, text: "no pepper", projectKeys: ["spice"] });
+    await source.episodes.insert(episode);
+    await source.atoms.insertAtom(first);
+    await source.atoms.insertAtom(second);
+    await attachAtom(source, first, episode);
+    await attachAtom(source, second, episode);
+
+    const snapshot = await exportSnapshot(source, AGENT);
+    assert.ok(snapshot.pages.some((page) => page.atomIds.length > 0));
+
+    await importSnapshot(target, snapshot);
+
+    const pages = await target.pages.list(AGENT);
+    assert.ok(pages.length > 0);
+    let references = 0;
+    // A page is a projection over facts, so writing it first would leave a
+    // dangling reference that recall cannot resolve.
+    for (const page of pages) {
+      for (const atomId of page.atomIds) {
+        references += 1;
+        assert.notEqual(
+          await target.atoms.getAtom(AGENT, atomId),
+          null,
+          `page ${page.id} references missing atom ${atomId}`,
+        );
+      }
+    }
+    assert.ok(references > 0);
+  });
+});
+
+test("parseSnapshot rejects malformed documents before any write", async () => {
+  await withBackend(async (backend) => {
+    const base = {
+      version: SNAPSHOT_VERSION,
+      exportedAt: T0,
+      agentId: AGENT,
+      atoms: [],
+      episodes: [],
+      pages: [],
+      journal: [],
+      events: [],
+    };
+
+    for (const notAnObject of [null, undefined, 42, "snapshot", []]) {
+      assert.throws(() => parseSnapshot(notAnObject), Error);
+    }
+    assert.throws(() => parseSnapshot({ ...base, version: SNAPSHOT_VERSION + 1 }), Error);
+    assert.throws(() => parseSnapshot({ ...base, agentId: "" }), Error);
+    assert.throws(() => parseSnapshot({ ...base, agentId: undefined }), Error);
+    for (const key of ["atoms", "episodes", "pages", "journal", "events"] as const) {
+      assert.throws(() => parseSnapshot({ ...base, [key]: [{ text: "no id" }] }), Error);
+    }
+
+    assert.deepEqual(await backend.atoms.listAtoms(AGENT), []);
+  });
+});
+
+test("parseSnapshot accepts a well-formed document and returns the same arrays", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+    const snapshot = await exportSnapshot(backend, AGENT);
+
+    // Simulate a document that has been through JSON.parse, not a live object.
+    const parsed = parseSnapshot(JSON.parse(JSON.stringify(snapshot)) as unknown);
+
+    assert.equal(parsed.version, snapshot.version);
+    assert.equal(parsed.agentId, snapshot.agentId);
+    assert.equal(parsed.exportedAt, snapshot.exportedAt);
+    assert.deepEqual(parsed.atoms, snapshot.atoms);
+    assert.deepEqual(parsed.episodes, snapshot.episodes);
+    assert.deepEqual(parsed.pages, snapshot.pages);
+    assert.deepEqual(parsed.journal, snapshot.journal);
+    assert.deepEqual(parsed.events, snapshot.events);
+  });
+});
+
+test("a healthy store reports ok with no failing check", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+
+    const report = await runDoctor(backend, AGENT);
+
+    assert.equal(report.agentId, AGENT);
+    assert.equal(report.ok, true);
+    // `severity` classifies a check by what breaks when it fails, so a
+    // healthy store still contains error-severity checks. What matters is that
+    // none of them failed.
+    assert.deepEqual(report.problems, []);
+    assert.ok(report.checks.every((check) => check.ok));
+  });
+});
+
+test("lexical index drift is reported as an error that makes the report un-ok", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+    const drifted = withExtraIndexedId(backend, "ghost-atom-id");
+
+    const report = await runDoctor(drifted, AGENT);
+    const check = checkNamed(report.checks, "lexical-index-consistency");
+
+    assert.equal(check.ok, false);
+    assert.equal(check.severity, "error");
+    assert.equal(report.ok, false);
+    // The failing check is listed in `problems`, so a caller never has to
+    // re-derive "what is broken" from the severity alone.
+    assert.equal(report.problems.length, 1);
+    assert.equal(report.problems[0]?.name, "lexical-index-consistency");
+  });
+});
+
+test("a page pointing at a missing fact is a warning, not a broken store", async () => {
+  await withBackend(async (backend) => {
+    await backend.atoms.insertAtom(makeAtom({ id: "atom-1", agentId: AGENT }));
+    await backend.pages.upsert(
+      makePage({ id: "page-1", agentId: AGENT, key: "diet", atomIds: ["atom-1", "atom-gone"] }),
+    );
+
+    const report = await runDoctor(backend, AGENT);
+    const check = checkNamed(report.checks, "page-atom-references");
+
+    assert.equal(check.ok, false);
+    assert.equal(check.severity, "warning");
+    assert.equal(report.ok, true);
+    assert.ok(check.ids?.includes("atom-gone"));
+  });
+});
+
+test("a fact owned by no page is informational and keeps the report ok", async () => {
+  await withBackend(async (backend) => {
+    await backend.atoms.insertAtom(makeAtom({ id: "atom-unfiled", agentId: AGENT }));
+
+    const report = await runDoctor(backend, AGENT);
+    const check = checkNamed(report.checks, "unfiled-facts");
+
+    assert.equal(check.severity, "info");
+    assert.equal(report.ok, true);
+    assert.ok(check.ids?.includes("atom-unfiled"));
+  });
+});
+
+test("doctor counts reflect the stored records", async () => {
+  await withBackend(async (backend) => {
+    await seed(backend, AGENT, "own");
+
+    const report = await runDoctor(backend, AGENT);
+
+    assert.deepEqual(report.counts, {
+      atoms: 2,
+      activeAtoms: 1,
+      episodes: 1,
+      pages: 1,
+      journal: 2,
+    });
+  });
+});
