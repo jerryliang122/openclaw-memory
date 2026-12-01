@@ -4,7 +4,9 @@
   "description": "Personal long-term memory for Jerry's OpenClaw agents: a tree of episodes, aspects, and facts, recalled index-first by the model itself.",
   "version": "0.1.0",
   "kind": "memory",
-  "categories": ["memory"],
+  "categories": [
+    "memory"
+  ],
   "contracts": {
     "tools": [
       "memory_search",
@@ -12,7 +14,9 @@
       "memory_tree",
       "memory_remember",
       "memory_forget",
-      "memory_journal"
+      "memory_journal",
+      "memory_diary_append",
+      "memory_diary_read"
     ]
   },
   "activation": {
