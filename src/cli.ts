@@ -132,6 +132,9 @@ export async function runCli(argv: string[]): Promise<number> {
         const atoms = await backend.atoms.listAtoms(parsed.agentId);
         const active = atoms.filter((atom) => atom.status === "active");
         const events = await backend.events.count(parsed.agentId);
+        // Coarse counts only: the diary is a parallel surface, so its size is
+        // reported alongside facts and events, never its contents.
+        const diary = await backend.diary.count(parsed.agentId);
         process.stdout.write(
           `${JSON.stringify(
             {
@@ -140,6 +143,7 @@ export async function runCli(argv: string[]): Promise<number> {
               atoms: atoms.length,
               activeAtoms: active.length,
               events,
+              diary,
             },
             null,
             2,

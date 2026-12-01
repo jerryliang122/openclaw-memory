@@ -1,6 +1,7 @@
 import type { MemoryBackend } from "../store/repositories.js";
 import { buildTree } from "../store/tree.js";
 import type { TreeEntry } from "../store/tree-types.js";
+import { PERSISTABLE_ORIGINS } from "../store/provenance.js";
 
 /**
  * Health and consistency checks for one agent's store.
@@ -48,6 +49,7 @@ export type DoctorReport = {
     episodes: number;
     pages: number;
     journal: number;
+    diary: number;
   };
 };
 
@@ -59,12 +61,14 @@ export type DoctorReport = {
  * not broken.
  */
 export async function runDoctor(backend: MemoryBackend, agentId: string): Promise<DoctorReport> {
-  const [atoms, episodes, pages, journal, indexedIds] = await Promise.all([
+  const [atoms, episodes, pages, journal, diary, indexedIds, indexedDiaryIds] = await Promise.all([
     backend.atoms.listAtoms(agentId),
     backend.episodes.list(agentId),
     backend.pages.list(agentId),
     backend.journal.list(agentId),
+    backend.diary.list(agentId),
     backend.atoms.listIndexedAtomIds(agentId),
+    backend.diary.listIndexedDiaryIds(agentId),
   ]);
 
   const checks: DoctorCheck[] = [];
@@ -179,6 +183,48 @@ export async function runDoctor(backend: MemoryBackend, agentId: string): Promis
     ...(missingFromTree.length > 0 ? { ids: missingFromTree } : {}),
   });
 
+  // 7. The diary is a parallel surface, but it uses the same provenance gate
+  //    as facts. An entry whose origin is not persistable means untrusted
+  //    content has already landed on disk: the gate was bypassed, so the store
+  //    cannot be trusted. Like `tree-coverage`, this is an error-severity
+  //    sentinel, not a tidy-up hint — `warning` is for untidy but harmless.
+  const invalidDiary = diary.filter(
+    (entry) => !Object.hasOwn(PERSISTABLE_ORIGINS, entry.origin),
+  );
+  checks.push({
+    name: "diary-origin",
+    ok: invalidDiary.length === 0,
+    severity: "error",
+    detail:
+      invalidDiary.length === 0
+        ? "every diary entry has a persistable origin"
+        : `${invalidDiary.length} diary entries carry a non-persistable origin (untrusted content has been persisted)`,
+    ...(invalidDiary.length > 0 ? { ids: invalidDiary.map((entry) => entry.id) } : {}),
+  });
+
+  // 8. The diary has its own lexical index (diary_fts), written in the same
+  //    transaction as the diary table. The two id sets must be exactly equal:
+  //    a table row the index forgot can never be recalled, and an index row
+  //    whose table row is gone makes recall invent a memory that is not there.
+  //    Both directions break recall, so this is an error, not an untidy but
+  //    harmless warning.
+  const diaryIds = new Set(diary.map((entry) => entry.id));
+  const indexedDiary = new Set(indexedDiaryIds);
+  const missingFromDiaryIndex = [...diaryIds].filter((id) => !indexedDiary.has(id));
+  const indexedButDiaryGone = [...indexedDiary].filter((id) => !diaryIds.has(id));
+  checks.push({
+    name: "diary-index",
+    ok: missingFromDiaryIndex.length === 0 && indexedButDiaryGone.length === 0,
+    severity: "error",
+    detail:
+      missingFromDiaryIndex.length === 0 && indexedButDiaryGone.length === 0
+        ? "the diary index and the diary table agree"
+        : `${missingFromDiaryIndex.length} diary entries are not indexed, ${indexedButDiaryGone.length} indexed diary entries are gone`,
+    ...(missingFromDiaryIndex.length > 0 || indexedButDiaryGone.length > 0
+      ? { ids: [...missingFromDiaryIndex, ...indexedButDiaryGone] }
+      : {}),
+  });
+
   const problems = checks.filter((check) => !check.ok);
 
   return {
@@ -192,6 +238,7 @@ export async function runDoctor(backend: MemoryBackend, agentId: string): Promis
       episodes: episodes.length,
       pages: pages.length,
       journal: journal.length,
+      diary: diary.length,
     },
   };
 }

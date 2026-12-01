@@ -1,11 +1,13 @@
 import type {
   AtomCard,
+  DiaryEntry,
   Episode,
   EntityPage,
   JournalEntry,
   RawEvent,
 } from "../model/types.js";
 import type { MemoryBackend } from "../store/repositories.js";
+import { ProvenanceRejectionError } from "../store/provenance.js";
 import { nowIso } from "../util/id.js";
 
 /**
@@ -20,9 +22,14 @@ import { nowIso } from "../util/id.js";
  * 1. **Import is idempotent.** Every record keeps its id, and the store
  *    writes with replace semantics, so importing the same snapshot twice
  *    leaves the store in the same state.
- * 2. **Import never launders untrusted content.** An atom whose origin is
- *    `untrusted` is refused by the storage boundary; the import reports it as
- *    skipped instead of routing around the gate.
+ * 2. **Import never launders untrusted content.** An atom or diary entry whose
+ *    origin is `untrusted` is refused by the storage boundary; the import
+ *    reports it as skipped instead of routing around the gate.
+ *
+ * The diary is a parallel surface to the fact tree, so it is its own segment:
+ * entries are never folded into atoms or journal, and never projected onto the
+ * tree. Snapshots written before the diary existed simply have no `diary`
+ * segment; `parseSnapshot` treats that as an empty diary.
  */
 
 /** The version of the snapshot format written by this build. */
@@ -38,6 +45,8 @@ export type MemorySnapshot = {
   pages: EntityPage[];
   journal: JournalEntry[];
   events: RawEvent[];
+  /** Parallel to the fact tree; absent in snapshots from before the diary. */
+  diary: DiaryEntry[];
 };
 
 /** What an import actually wrote. */
@@ -47,6 +56,7 @@ export type ImportResult = {
   pages: number;
   journal: number;
   events: number;
+  diary: number;
   /** Records refused by the provenance gate. */
   skipped: number;
 };
@@ -56,12 +66,13 @@ export async function exportSnapshot(
   backend: MemoryBackend,
   agentId: string,
 ): Promise<MemorySnapshot> {
-  const [atoms, episodes, pages, journal, events] = await Promise.all([
+  const [atoms, episodes, pages, journal, events, diary] = await Promise.all([
     backend.atoms.listAtoms(agentId),
     backend.episodes.list(agentId),
     backend.pages.list(agentId),
     backend.journal.list(agentId),
     backend.events.list(agentId),
+    backend.diary.list(agentId),
   ]);
 
   return {
@@ -73,6 +84,7 @@ export async function exportSnapshot(
     pages,
     journal,
     events,
+    diary,
   };
 }
 
@@ -112,6 +124,9 @@ export function parseSnapshot(raw: unknown): MemorySnapshot {
   const pages = asArray(record.pages);
   const journal = asArray(record.journal);
   const events = asArray(record.events);
+  // Older version-1 snapshots predate the diary surface. A missing (or
+  // non-array) `diary` segment is an empty diary, not a malformed document.
+  const diary = asArray(record.diary);
 
   for (const [name, list] of [
     ["atoms", atoms],
@@ -119,6 +134,7 @@ export function parseSnapshot(raw: unknown): MemorySnapshot {
     ["pages", pages],
     ["journal", journal],
     ["events", events],
+    ["diary", diary],
   ] as const) {
     for (const item of list) {
       const entry = asRecord(item);
@@ -137,6 +153,7 @@ export function parseSnapshot(raw: unknown): MemorySnapshot {
     pages: pages as EntityPage[],
     journal: journal as JournalEntry[],
     events: events as RawEvent[],
+    diary: diary as DiaryEntry[],
   };
 }
 
@@ -158,6 +175,7 @@ export async function importSnapshot(
     pages: 0,
     journal: 0,
     events: 0,
+    diary: 0,
     skipped: 0,
   };
 
@@ -193,6 +211,23 @@ export async function importSnapshot(
   for (const event of snapshot.events) {
     await backend.events.append({ ...event, agentId });
     result.events += 1;
+  }
+
+  // Diary entries are written last and as themselves: they are a story, not a
+  // fact, and must never be routed through atoms or the promotion pipeline.
+  // The repository applies the provenance gate per entry. A refusal is
+  // reported through `skipped` so a single tainted record cannot leave a
+  // restore half-finished without a trace; any other failure is a real error
+  // and propagates instead of being silently counted as a skip.
+  for (const entry of snapshot.diary) {
+    const target: DiaryEntry = { ...entry, agentId };
+    try {
+      await backend.diary.insert(target);
+      result.diary += 1;
+    } catch (error) {
+      if (!(error instanceof ProvenanceRejectionError)) throw error;
+      result.skipped += 1;
+    }
   }
 
   return result;
