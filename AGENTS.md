@@ -116,6 +116,13 @@ gh pr create --title "..." --body "...\n\nCloses #123"
 - **事实只住在事实原子表**；树只是投影，一处事实不多处复制。
 - 后续新增设计决策写进 `docs/adr/`，编号递增（ADR-002 起）。
 
+## 上游同步（每两周）
+
+- 上游 octop-memory 基本每周发版。**每两周读一次 CHANGELOG，只看语义变更**（模型语义、契约、状态机），纯实现变更不跟。
+- 判定标准：上游的改动会不会让我们当前实现产出**不同的事实或不同的召回行为**。会 → 跟（更新 `docs/UPSTREAM-TRACEABILITY.md` 第一节 + 写 ADR）；不会 → 记入「我们有意不同」一节并写明理由。
+- 我们自己的设计变更走 `docs/adr/`，与上游解耦，不需要上游同意。
+- 复查清单见 `docs/UPSTREAM-TRACEABILITY.md` 第四节。
+
 ## Security
 
 - 绝不提交密钥：`.env` 在 `.gitignore`；配置里只用 SecretRef
@@ -134,3 +141,4 @@ gh pr create --title "..." --body "...\n\nCloses #123"
 | `docs/OCTOP-TREE-MODEL.md` | octop-memory 的树形模型研读 |
 | `docs/ADOPT-OCTOP-PLAN.md` | 吸收 octop-memory 的方案（**含 ADR-001：已决策走纯 TS 移植**） |
 | `docs/TS-PORT-DESIGN.md` | **当前执行文档**：纯 TS 移植的数据模型、存储、算法、里程碑 M0–M6 |
+| `docs/UPSTREAM-TRACEABILITY.md` | **上游对照表**：采纳了上游哪些设计、哪些有意不同、每两周复查清单 |

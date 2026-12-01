@@ -266,3 +266,65 @@ type MemoryRecord = {
 > 分歧主要在抽取用不用模型、存储用不用向量库、召回是塞 top-k 还是给目录。
 > 对个人自用插件，最优起点是：正则抽取 + 文件存储 + index-first 召回 + provenance 拒收——
 > 零成本、可审计、行为可预测，等真的不够用了再上向量和 LLM。**
+
+---
+
+## 七、最终采用的映射表（jerry-memory 实际实现）
+
+> 本节是**已落地**的映射，不是计划。类型定义见 `src/model/types.ts`，
+> 对照上游的采纳与差异见 `docs/UPSTREAM-TRACEABILITY.md`。
+
+上游 octop-memory 的六层模型与我们的树语义不是一一对应，**最容易搞错的是 Episode ↔ root 的语义互换**。
+
+| 上游层 | 上游对象 | 我们的对应 | 我们的落点 | 动作 |
+| --- | --- | --- | --- | --- |
+| L0 | `RawEvent` | 会话原文事件 | `src/store/events.ts` | 沿用，只做 turnRef 映射 |
+| L1 | `Candidate` | 待晋升事实 | `src/store/atoms.ts`（candidate 表） | **不自建**：直接用上游的抽取结果形状 |
+| L2 | `AtomCard` | **leaf 节点的事实本体** | `src/store/atoms.ts` | 映射到 `AtomCard`，保留 atom id |
+| L2.5 | `Episode` | **root 节点 = 一件交代的事** | `src/store/episodes.ts` | ⚠️ **语义互换**（见下） |
+| L3 | `EntityPage` | branch 节点 = 主题/方面 | `src/store/pages.ts` | 用 page 做 branch 聚合视图 |
+| L4 | `journal` | 变更日志 | `src/store/journal.ts` | 保留，暴露 `memory_journal` 工具 |
+| — | `root → branch → leaf` | **我们的树** | `src/store/tree.ts`（投影） | 事实只住在 atom，树是投影 |
+
+### ⚠️ 语义互换：Episode ↔ root
+
+这是整个移植里**最容易搞错的一处**：
+
+- **上游**：`Episode` = 事件记忆（"这件事发生过"）；`root` = 组织树节点（"知识放在哪"）。
+  两者是**不同维度**，上游明确说 "thread = 会话线索，tree = 知识组织，两者不混"。
+- **我们**：jerryliang 的核心诉求是**记忆是树形的，root = 一件交代的事**。
+  所以我们把 `Episode` 直接当作 root，**不保留上游"组织树 root"的概念**。
+
+也就是说，我们的上游对应关系不是 `Episode → Episode`，而是：
+
+```
+上游:  Episode (事件记忆)  +  root (组织树节点)   ← 两个维度
+我们:  Episode (root)                          ← 合成一个维度
+```
+
+映射后我们**比上游多出来的**东西：
+
+| 我们额外的 | 为什么 |
+| --- | --- |
+| `origin` 三档分级 | 上游有 provenance，但可调；我们把 `untrusted` 做成结构性拒收（issue #7） |
+| `aliases` / `triggers` | 召回的索引与匹配材料，index-first 渲染要用 |
+| `supersededBy` 链 | 修正链双向可追：旧卡指向后继，新卡指向被替换者 |
+| `importance` 参与打分 | `score = relevance × recencyDecay × importance`，重要的事优先 |
+| root 的状态与时间线 | `open`/`done`/`archived` + 多会话时间线，回答"这件事进行到哪了" |
+
+### 端到端路径（三件真实的"交代的事"）
+
+```
+用户交代「订餐厅，我忌口辣」
+  │
+  ├─ RawEvent            L0  原始证据，不可变
+  ├─ Candidate           L1  规则抽取，待晋升
+  ├─ AtomCard            L2  事实本体，evidence 可反查回 RawEvent
+  ├─ Episode             root   「订餐厅」这件交代的事
+  ├─ EntityPage          branch 「忌口」这个方面
+  └─ MemoryNode          leaf  path = 订餐厅 › 忌口
+```
+
+- `memory_tree` 能看到「事情 → 方面 → 事实」三层
+- `memory_search` 找得到这条事实，命中带 path
+- 事实被修正时走 supersede 链：旧值退出召回但历史可见，journal 留痕
