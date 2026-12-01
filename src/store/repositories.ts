@@ -2,6 +2,7 @@ import type {
   AtomCard,
   Candidate,
   CandidateState,
+  DiaryEntry,
   Episode,
   EntityPage,
   JournalEntry,
@@ -151,6 +152,67 @@ export interface JournalRepository {
   list(agentId: string, options?: { subjectId?: string; limit?: number }): Promise<JournalEntry[]>;
 }
 
+/** Options for listing diary entries. */
+export type DiaryListOptions = {
+  /**
+   * Inclusive lower bound on `date` (`YYYY-MM-DD`).
+   *
+   * Dates are plain local-date strings, so the comparison is a string
+   * comparison — exact for this format, and free of timezone arithmetic.
+   */
+  dateFrom?: string;
+  /** Inclusive upper bound on `date` (`YYYY-MM-DD`). */
+  dateTo?: string;
+  /** Only entries with this provenance tier. */
+  origin?: MemoryOrigin;
+  /**
+   * Sort direction.
+   *
+   * `desc` (the default) puts the newest date first — a diary is read
+   * backwards. `asc` puts the oldest first. Within one date the entries follow
+   * the same direction by `createdAt`, so a single day read with `asc` reads
+   * chronologically.
+   */
+  order?: "asc" | "desc";
+  limit?: number;
+};
+
+/**
+ * L5 repository: the diary.
+ *
+ * The diary is a **parallel surface to the fact tree**, and the two must not
+ * be entangled. Every implementation must uphold:
+ *
+ * 1. **Agent isolation.** Same as every other repository: no query may return
+ *    another agent's rows.
+ * 2. **Not searchable as facts.** Diary entries are never written to the FTS
+ *    index and never returned by `matchAtoms`. A diary is a story, not a
+ *    fact; letting it into lexical recall would silently change what the
+ *    agent's semantic memory answers.
+ * 3. **No deduplication.** Two entries about the same subject on different
+ *    days are two entries. The promotion pipeline's exact-signature dedup
+ *    would merge them, which is why diary entries never go through it.
+ * 4. **Per-entry provenance.** Every entry carries its own `origin`. A day's
+ *    worth of conversation mixes owner statements with untrusted material, so
+ *    the origin gate is applied per entry, not per day.
+ * 5. **Explicit absence.** A missing row is `null`, never an empty collection
+ *    masquerading as a hit.
+ */
+export interface DiaryRepository {
+  /** Persist one diary entry. */
+  insert(entry: DiaryEntry): Promise<void>;
+  /** Overwrite an existing entry. */
+  update(entry: DiaryEntry): Promise<void>;
+  /** One entry by id, or `null` when it does not exist for this agent. */
+  get(agentId: string, id: string): Promise<DiaryEntry | null>;
+  /** Entries of one agent, filtered by date range and origin. */
+  list(agentId: string, options?: DiaryListOptions): Promise<DiaryEntry[]>;
+  /** Delete one entry. Returns `false` when there was nothing to delete. */
+  delete(agentId: string, id: string): Promise<boolean>;
+  /** Number of stored entries for one agent. */
+  count(agentId: string): Promise<number>;
+}
+
 /**
  * The complete store surface.
  *
@@ -164,6 +226,7 @@ export interface MemoryBackend {
   readonly episodes: EpisodeRepository;
   readonly pages: PageRepository;
   readonly journal: JournalRepository;
+  readonly diary: DiaryRepository;
 
   /**
    * Rebuild the `events` table from the `events.jsonl` mirror.

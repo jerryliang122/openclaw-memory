@@ -1,4 +1,4 @@
-import type { AtomCard, Candidate, Episode, EntityPage, JournalEntry, RawEvent } from "../model/types.js";
+import type { AtomCard, Candidate, DiaryEntry, Episode, EntityPage, JournalEntry, RawEvent } from "../model/types.js";
 
 /**
  * Shared fixtures for unit tests.
@@ -102,6 +102,21 @@ export function makeJournalEntry(overrides: Partial<JournalEntry> = {}): Journal
     action: "promote",
     subjectId: testId("subject"),
     createdAt: T0,
+    ...overrides,
+  };
+}
+
+export function makeDiaryEntry(overrides: Partial<DiaryEntry> = {}): DiaryEntry {
+  return {
+    id: testId("diary"),
+    agentId: "agent-a",
+    date: "2026-01-01",
+    text: "今天把记忆插件的存储层跑通了。",
+    origin: "owner",
+    source: "flush",
+    evidence: [],
+    createdAt: T0,
+    updatedAt: T0,
     ...overrides,
   };
 }

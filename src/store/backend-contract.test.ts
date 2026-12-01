@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { makeAtom, makeCandidate, makeEpisode, makeJournalEntry, makePage, makeRawEvent } from "./fixtures.js";
+import { makeAtom, makeCandidate, makeDiaryEntry, makeEpisode, makeJournalEntry, makePage, makeRawEvent } from "./fixtures.js";
 import { ProvenanceRejectionError } from "./provenance.js";
 import type { MemoryBackend } from "./repositories.js";
 
@@ -255,6 +255,189 @@ export function describeBackendContract(
       // The clean path still works.
       await backend.atoms.insertCandidate(makeCandidate({ id: "cand-clean", agentId: "agent-a" }));
       assert.equal(await backend.atoms.getCandidate("agent-a", "cand-clean") !== null, true);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  // -------------------------------------------------------------------------
+  // The diary (L5).
+  //
+  // The diary is a parallel surface to the fact tree. These tests pin the
+  // properties that keep the two apart — if a backend ever lets a diary entry
+  // into lexical recall, or deduplicates two days of the same story, these
+  // fail.
+  // -------------------------------------------------------------------------
+
+  test(`${name}: diary entries round-trip and stay agent-scoped`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      const entry = makeDiaryEntry({
+        id: "diary-1",
+        agentId: "agent-a",
+        date: "2026-01-01",
+        text: "今天把存储层跑通了。",
+        evidence: ["evt-1"],
+      });
+      await backend.diary.insert(entry);
+
+      const stored = await backend.diary.get("agent-a", "diary-1");
+      assert.equal(stored?.text, "今天把存储层跑通了。");
+      assert.equal(stored?.date, "2026-01-01");
+      assert.equal(stored?.source, "flush");
+      assert.deepEqual(stored?.evidence, ["evt-1"]);
+
+      // Agent isolation: agent B sees nothing.
+      assert.equal((await backend.diary.list("agent-b")).length, 0);
+      assert.equal(await backend.diary.get("agent-b", "diary-1"), null);
+      assert.equal(await backend.diary.count("agent-b"), 0);
+      assert.equal(await backend.diary.count("agent-a"), 1);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: a missing diary row is null, not an empty result`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      assert.equal(await backend.diary.get("agent-a", "nope"), null);
+      assert.deepEqual(await backend.diary.list("agent-a"), []);
+      assert.equal(await backend.diary.delete("agent-a", "nope"), false);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary is not searchable as facts`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "今天讨论了记忆树投影" }),
+      );
+      await backend.atoms.insertAtom(
+        makeAtom({ id: "atom-1", agentId: "agent-a", text: "jerry 决定用树投影" }),
+      );
+
+      // The atom is findable; the diary entry is not.
+      const matches = await backend.atoms.matchAtoms("agent-a", "投影");
+      assert.equal(matches.length, 1);
+      assert.equal(matches[0]?.atomId, "atom-1");
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary does not deduplicate`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      // The same sentence on two different days is two entries. The promotion
+      // pipeline's exact-signature dedup would merge them; the diary must not.
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", date: "2026-01-01", text: "吃了辣" }),
+      );
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-2", agentId: "agent-a", date: "2026-01-02", text: "吃了辣" }),
+      );
+
+      const listed = await backend.diary.list("agent-a");
+      assert.equal(listed.length, 2);
+      assert.equal(await backend.diary.count("agent-a"), 2);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary filters by date range and orders newest-first by default`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", date: "2026-01-01", createdAt: "2026-01-01T01:00:00.000Z" }),
+      );
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-2", agentId: "agent-a", date: "2026-01-02", createdAt: "2026-01-02T01:00:00.000Z" }),
+      );
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-3", agentId: "agent-a", date: "2026-01-03", createdAt: "2026-01-03T01:00:00.000Z" }),
+      );
+
+      const desc = await backend.diary.list("agent-a");
+      assert.deepEqual(desc.map((entry) => entry.id), ["diary-3", "diary-2", "diary-1"]);
+
+      const asc = await backend.diary.list("agent-a", { order: "asc" });
+      assert.deepEqual(asc.map((entry) => entry.id), ["diary-1", "diary-2", "diary-3"]);
+
+      // A date range is inclusive on both ends.
+      const ranged = await backend.diary.list("agent-a", {
+        dateFrom: "2026-01-02",
+        dateTo: "2026-01-03",
+        order: "asc",
+      });
+      assert.deepEqual(ranged.map((entry) => entry.id), ["diary-2", "diary-3"]);
+
+      // Within one date, `asc` reads chronologically.
+      await backend.diary.insert(
+        makeDiaryEntry({ id: "diary-4", agentId: "agent-a", date: "2026-01-02", createdAt: "2026-01-02T09:00:00.000Z" }),
+      );
+      const oneDay = await backend.diary.list("agent-a", {
+        dateFrom: "2026-01-02",
+        dateTo: "2026-01-02",
+        order: "asc",
+      });
+      assert.deepEqual(oneDay.map((entry) => entry.id), ["diary-2", "diary-4"]);
+
+      const limited = await backend.diary.list("agent-a", { limit: 2 });
+      // Newest date first; within a date the newest entry first as well, so
+      // diary-4 (later on 2026-01-02) precedes diary-2.
+      assert.deepEqual(limited.map((entry) => entry.id), ["diary-3", "diary-4"]);
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: the diary refuses untrusted entries at the storage boundary`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      const tainted = makeDiaryEntry({
+        id: "diary-tainted",
+        agentId: "agent-a",
+        origin: "untrusted",
+      });
+      await assert.rejects(
+        () => backend.diary.insert(tainted),
+        (error: unknown) => {
+          assert.ok(error instanceof ProvenanceRejectionError);
+          assert.equal(error.origin, "untrusted");
+          return true;
+        },
+      );
+      assert.equal(await backend.diary.get("agent-a", "diary-tainted"), null);
+
+      // Updating an entry into a tainted origin is refused too.
+      await backend.diary.insert(makeDiaryEntry({ id: "diary-ok", agentId: "agent-a" }));
+      await assert.rejects(
+        () =>
+          backend.diary.update(
+            makeDiaryEntry({ id: "diary-ok", agentId: "agent-a", origin: "untrusted" }),
+          ),
+        ProvenanceRejectionError,
+      );
+    } finally {
+      await cleanup();
+    }
+  });
+
+  test(`${name}: a diary entry can be updated and deleted`, async () => {
+    const { backend, cleanup } = await create();
+    try {
+      await backend.diary.insert(makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "第一版" }));
+      await backend.diary.update(
+        makeDiaryEntry({ id: "diary-1", agentId: "agent-a", text: "改过的版本" }),
+      );
+      assert.equal((await backend.diary.get("agent-a", "diary-1"))?.text, "改过的版本");
+
+      assert.equal(await backend.diary.delete("agent-a", "diary-1"), true);
+      assert.equal(await backend.diary.get("agent-a", "diary-1"), null);
+      assert.equal(await backend.diary.count("agent-a"), 0);
     } finally {
       await cleanup();
     }

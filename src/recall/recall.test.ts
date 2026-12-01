@@ -350,6 +350,7 @@ test("the path falls back to the atom text when the fact is not in the tree", as
     episodes: inner.episodes,
     pages: inner.pages,
     journal: inner.journal,
+    diary: inner.diary,
     replayEventsFromMirror: () => inner.replayEventsFromMirror(),
     close: () => inner.close(),
   };

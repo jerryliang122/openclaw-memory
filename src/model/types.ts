@@ -14,6 +14,7 @@
  * - L3   `EntityPage`    -> `src/store/pages.ts` (tree branch)
  * - L4   `JournalEntry`  -> `src/store/journal.ts`
  * - tree projection     -> `src/store/tree.ts`
+ * - L5   `DiaryEntry`    -> `src/store/diary.ts`
  */
 
 /**
@@ -195,4 +196,56 @@ export type MemoryScope = {
   agentId: string;
   /** When set, only atoms carrying at least one of these keys are visible. */
   projectKeys?: string[];
+};
+
+/**
+ * How a diary entry came to be.
+ *
+ * - `flush`: the host asked the model to summarize the day before context
+ *   compression, and the model wrote the entry. This is the only path the
+ *   plugin itself triggers.
+ * - `manual`: the user (or the model, explicitly) wrote the entry.
+ *
+ * The plugin never appends raw conversation text on its own — that would
+ * silently persist every turn, which is both a storage problem and a privacy
+ * problem. See issue #28.
+ */
+export type DiarySource = "flush" | "manual";
+
+/**
+ * L5: a diary entry — one dated, narrative record.
+ *
+ * The diary is a **parallel surface to the fact tree, not a part of it**:
+ *
+ * - A diary entry is a *story*, not a *fact*. It is not deduplicated, not
+ *   superseded, not projected onto a tree, and not in the lexical index.
+ * - Two entries about the same thing on different days are two entries. The
+ *   promotion pipeline's exact-signature dedup would merge them, so diary
+ *   entries never go through it.
+ * - Every entry carries its own `origin`, because a day's worth of
+ *   conversation inevitably mixes owner statements with untrusted material
+ *   (web pages, tool output, third-party retellings). Storing the day as one
+ *   blob would launder untrusted content into an "owner said this" container
+ *   and route around the provenance gate.
+ */
+export type DiaryEntry = {
+  id: string;
+  agentId: string;
+  /**
+   * The local date the entry belongs to: `YYYY-MM-DD`.
+   *
+   * A plain local date, not a timestamp. Dates are compared as strings, which
+   * is exact for this format and needs no timezone handling.
+   */
+  date: string;
+  /** The narrative text of the entry. */
+  text: string;
+  /** Provenance tier of this entry. Same gate as facts. */
+  origin: MemoryOrigin;
+  /** How the entry came to be. */
+  source: DiarySource;
+  /** `RawEvent` ids backing this entry, when known. */
+  evidence: string[];
+  createdAt: string;
+  updatedAt: string;
 };

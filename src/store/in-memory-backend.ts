@@ -2,6 +2,7 @@ import type {
   AtomCard,
   Candidate,
   CandidateState,
+  DiaryEntry,
   Episode,
   EntityPage,
   JournalEntry,
@@ -10,6 +11,8 @@ import type {
 import type {
   AtomListOptions,
   AtomRepository,
+  DiaryListOptions,
+  DiaryRepository,
   EpisodeRepository,
   EventListOptions,
   EventRepository,
@@ -37,6 +40,7 @@ export class InMemoryBackend implements MemoryBackend {
   readonly episodes: EpisodeRepository;
   readonly pages: PageRepository;
   readonly journal: JournalRepository;
+  readonly diary: DiaryRepository;
 
   private readonly eventRows = new Map<string, RawEvent>();
   private readonly candidateRows = new Map<string, Candidate>();
@@ -44,6 +48,7 @@ export class InMemoryBackend implements MemoryBackend {
   private readonly episodeRows = new Map<string, Episode>();
   private readonly pageRows = new Map<string, EntityPage>();
   private readonly journalRows = new Map<string, JournalEntry>();
+  private readonly diaryRows = new Map<string, DiaryEntry>();
   private closed = false;
 
   constructor() {
@@ -52,6 +57,7 @@ export class InMemoryBackend implements MemoryBackend {
     this.episodes = new InMemoryEpisodeRepository(this.episodeRows);
     this.pages = new InMemoryPageRepository(this.pageRows);
     this.journal = new InMemoryJournalRepository(this.journalRows);
+    this.diary = new InMemoryDiaryRepository(this.diaryRows);
   }
 
   async replayEventsFromMirror(): Promise<number> {
@@ -271,6 +277,66 @@ class InMemoryJournalRepository implements JournalRepository {
     }
     result.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
     return options.limit ? result.slice(0, options.limit) : result;
+  }
+}
+
+/**
+ * L5 repository: the diary.
+ *
+ * Mirrors the SQLite implementation exactly — same ordering, same filtering,
+ * same provenance gate — so a test written against the in-memory backend
+ * keeps its meaning against the real one.
+ */
+class InMemoryDiaryRepository implements DiaryRepository {
+  constructor(private readonly rows: Map<string, DiaryEntry>) {}
+
+  async insert(entry: DiaryEntry): Promise<void> {
+    // The provenance gate lives inside the repository, so no call site can
+    // write tainted content by forgetting to check first.
+    assertPersistable(entry.origin);
+    this.rows.set(entry.id, entry);
+  }
+
+  async update(entry: DiaryEntry): Promise<void> {
+    assertPersistable(entry.origin);
+    const existing = this.rows.get(entry.id);
+    if (!existing || existing.agentId !== entry.agentId) return;
+    this.rows.set(entry.id, entry);
+  }
+
+  async get(agentId: string, id: string): Promise<DiaryEntry | null> {
+    const entry = this.rows.get(id);
+    return entry && entry.agentId === agentId ? entry : null;
+  }
+
+  async list(agentId: string, options: DiaryListOptions = {}): Promise<DiaryEntry[]> {
+    let result = [...this.rows.values()].filter((entry) => entry.agentId === agentId);
+    if (options.dateFrom) {
+      result = result.filter((entry) => entry.date >= options.dateFrom!);
+    }
+    if (options.dateTo) {
+      result = result.filter((entry) => entry.date <= options.dateTo!);
+    }
+    if (options.origin) {
+      result = result.filter((entry) => entry.origin === options.origin);
+    }
+    const direction = options.order === "asc" ? 1 : -1;
+    result.sort((a, b) => {
+      if (a.date !== b.date) return direction * a.date.localeCompare(b.date);
+      return direction * a.createdAt.localeCompare(b.createdAt);
+    });
+    return options.limit ? result.slice(0, options.limit) : result;
+  }
+
+  async delete(agentId: string, id: string): Promise<boolean> {
+    const entry = this.rows.get(id);
+    if (!entry || entry.agentId !== agentId) return false;
+    this.rows.delete(id);
+    return true;
+  }
+
+  async count(agentId: string): Promise<number> {
+    return [...this.rows.values()].filter((entry) => entry.agentId === agentId).length;
   }
 }
 

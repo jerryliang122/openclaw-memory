@@ -186,6 +186,7 @@ function withExtraIndexedId(backend: MemoryBackend, extraId: string): MemoryBack
     episodes: backend.episodes,
     pages: backend.pages,
     journal: backend.journal,
+    diary: backend.diary,
     replayEventsFromMirror: () => backend.replayEventsFromMirror(),
     close: () => backend.close(),
   };
@@ -497,6 +498,7 @@ function withAtomHiddenFromTree(backend: MemoryBackend, hiddenId: string): Memor
     episodes: backend.episodes,
     pages: backend.pages,
     journal: backend.journal,
+    diary: backend.diary,
     replayEventsFromMirror: () => backend.replayEventsFromMirror(),
     close: () => backend.close(),
   };
