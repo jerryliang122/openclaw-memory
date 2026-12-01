@@ -51,6 +51,18 @@
         "minimum": 256,
         "maximum": 65536,
         "description": "Maximum length of a single stored memory record."
+      },
+      "llmExtraction": {
+        "type": "boolean",
+        "description": "M6: allow a model-backed extractor. Off by default; only takes effect when the host supplies one."
+      },
+      "entityDisambiguation": {
+        "type": "boolean",
+        "description": "M6: allow a model to resolve ambiguous review items. Off by default; only takes effect when the host supplies one."
+      },
+      "vectorSearch": {
+        "type": "boolean",
+        "description": "M6: allow semantic recall in addition to lexical recall. Off by default; only takes effect when the host supplies an embedding function."
       }
     }
   }

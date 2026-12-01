@@ -1,4 +1,5 @@
 import type { JerryMemoryConfig } from "../config.js";
+import { activeEnhancements } from "../enhance.js";
 import { maybeConsolidate } from "../pipeline/consolidate.js";
 import type { MemoryBackend } from "../store/repositories.js";
 import { searchAtoms } from "../recall/search.js";
@@ -78,12 +79,16 @@ export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHa
       const minScore = Math.max(request.minScore ?? 0, config.minScore);
       const projectKeys = [...(request.activeProjectKeys ?? [])];
 
+      const enhancements = activeEnhancements(config);
       const outcome = await searchAtoms(backend, {
         agentId,
         query: request.query,
         maxResults: limit,
         minScore,
         projectKeys,
+        ...(enhancements.vector
+          ? { semantic: { ...enhancements.vector, limit } }
+          : {}),
       });
 
       // A recall is the other moment consolidation runs at. It is throttled,

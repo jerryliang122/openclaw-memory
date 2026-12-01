@@ -219,7 +219,7 @@ function union(a: readonly string[], b: readonly string[]): string[] {
 }
 
 /** Build the atom a promoted candidate becomes. */
-function buildAtom(
+export function buildAtom(
   candidate: Candidate,
   options: PromoteOptions,
   now: string,

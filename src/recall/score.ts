@@ -121,14 +121,26 @@ function parseTime(iso: string | undefined): number | null {
 }
 
 /**
- * Scores the lexical matches against their atoms.
+ * A match, optionally carrying its own relevance.
+ *
+ * A semantic (vector) hit has no BM25 score — it was not found by matching
+ * words. It carries an explicit relevance instead, and is left out of the
+ * BM25 normalization set so it cannot distort the lexical ranking.
+ */
+export type ScoreMatch = LexicalMatch & {
+  /** Overrides the BM25-derived relevance. */
+  relevance?: number;
+};
+
+/**
+ * Scores the matches against their atoms.
  *
  * Matches whose atom cannot be resolved through `atoms` are dropped silently —
  * the index and the atom table can disagree for one statement's duration, and a
  * hit we cannot render is not a hit.
  */
 export function scoreAtoms(
-  matches: LexicalMatch[],
+  matches: ScoreMatch[],
   atoms: Map<string, AtomCard>,
   options?: ScoreOptions,
 ): ScoredAtom[] {
@@ -137,22 +149,41 @@ export function scoreAtoms(
   }
 
   // Keep the best (lowest/most negative) BM25 per atom in case an atom appears
-  // more than once in the match list.
-  const bestByAtom = new Map<string, number>();
+  // more than once in the match list. A match with an explicit relevance keeps
+  // it; a lexical match without one keeps its best BM25.
+  const bestByAtom = new Map<string, { bm25: number; relevance?: number }>();
   for (const match of matches) {
     if (!atoms.has(match.atomId)) {
       continue;
     }
     const previous = bestByAtom.get(match.atomId);
-    if (previous === undefined || match.bm25 < previous) {
-      bestByAtom.set(match.atomId, match.bm25);
+    if (previous === undefined) {
+      bestByAtom.set(match.atomId, {
+        bm25: match.bm25,
+        ...(match.relevance !== undefined ? { relevance: match.relevance } : {}),
+      });
+      continue;
+    }
+    if (match.relevance !== undefined) {
+      // An explicit relevance wins over a BM25 value: it says something the
+      // lexical score cannot.
+      previous.relevance = match.relevance;
+      continue;
+    }
+    if (previous.relevance === undefined && match.bm25 < previous.bm25) {
+      previous.bm25 = match.bm25;
     }
   }
   if (bestByAtom.size === 0) {
     return [];
   }
 
-  const values = [...bestByAtom.values()].sort((a, b) => a - b);
+  // Only the lexical matches take part in the normalization: a semantic hit
+  // must not move the scale the lexical hits are measured against.
+  const values = [...bestByAtom.values()]
+    .filter((entry) => entry.relevance === undefined)
+    .map((entry) => entry.bm25)
+    .sort((a, b) => a - b);
   const relevanceOf = normalizeBm25(values);
 
   const nowMs = parseTime(options?.now) ?? Date.now();
@@ -161,13 +192,13 @@ export function scoreAtoms(
   const weights = options?.weights ?? DEFAULT_SCORE_WEIGHTS;
 
   const scored: ScoredAtom[] = [];
-  for (const [atomId, bm25] of bestByAtom) {
+  for (const [atomId, entry] of bestByAtom) {
     const atom = atoms.get(atomId);
     if (!atom) {
       continue;
     }
 
-    const relevance = relevanceOf(bm25);
+    const relevance = entry.relevance ?? relevanceOf(entry.bm25);
 
     const updatedMs = parseTime(atom.updatedAt) ?? nowMs;
     const ageDays = Math.max(0, (nowMs - updatedMs) / MS_PER_DAY);

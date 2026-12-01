@@ -1,7 +1,8 @@
 import type { AtomCard } from "../model/types.js";
 import type { MemoryBackend } from "../store/repositories.js";
 import { pathOf } from "../store/tree.js";
-import { scoreAtoms } from "./score.js";
+import { scoreAtoms, type ScoreMatch } from "./score.js";
+import { vectorCandidates, type EmbedText, type VectorIndex } from "./vector.js";
 
 /**
  * The recall pipeline: lexical matches -> scored atoms -> hits with a tree path.
@@ -26,6 +27,13 @@ export type SearchOptions = {
   now?: string;
   /** Half-life of the recency decay, in days. Defaults to 30. */
   halfLifeDays?: number;
+  /**
+   * Semantic recall, when the host supplies an embedding function and index.
+   *
+   * Absent by default: the plugin is lexical-only until an operator turns
+   * vector search on *and* an implementation is registered.
+   */
+  semantic?: { embed: EmbedText; index: VectorIndex; limit: number };
 };
 
 /** One recall hit: the fact, its score, and where it hangs in the tree. */
@@ -56,9 +64,27 @@ export async function searchAtoms(
   backend: MemoryBackend,
   options: SearchOptions,
 ): Promise<SearchOutcome> {
-  const matches = await backend.atoms.matchAtoms(options.agentId, options.query, {
+  const lexical = await backend.atoms.matchAtoms(options.agentId, options.query, {
     projectKeys: options.projectKeys,
   });
+
+  // Semantic hits join the lexical ones. Their relevance comes from their
+  // rank in the vector result, using the same shape upstream uses for an FTS
+  // rank: the best candidate scores 1, the next 0.5, and it decays from there.
+  const semanticIds = options.semantic
+    ? await vectorCandidates(options.query, options.semantic)
+    : [];
+  const semanticOnly = semanticIds.filter((id) => !lexical.some((match) => match.atomId === id));
+
+  const matches: ScoreMatch[] = [
+    ...lexical,
+    ...semanticOnly.map((atomId, rank) => ({
+      atomId,
+      bm25: 0,
+      relevance: 1 / (1 + rank),
+    })),
+  ];
+
   if (matches.length === 0) {
     return { hits: [], total: 0 };
   }

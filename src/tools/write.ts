@@ -2,7 +2,9 @@ import { Type } from "typebox";
 
 import type { JerryMemoryConfig } from "../config.js";
 import type { Candidate, FactKind } from "../model/types.js";
+import { activeEnhancements } from "../enhance.js";
 import { classify, DEFAULT_TRIGGERS, matchTriggers, scoreImportance } from "../pipeline/extract.js";
+import { resolveReviewItems } from "../pipeline/disambiguate.js";
 import { maybeConsolidate } from "../pipeline/consolidate.js";
 import { promoteCandidates } from "../pipeline/promote.js";
 import type { MemoryBackend } from "../store/repositories.js";
@@ -89,11 +91,23 @@ export function createRememberTool(deps: WriteToolDeps) {
         );
       }
 
-      const kind = params.kind ?? classify(text);
-      const triggers =
-        params.triggers && params.triggers.length > 0
-          ? params.triggers
-          : matchTriggers(text, DEFAULT_TRIGGERS);
+      // The rule-based classifier is the default. When a model-backed
+      // extractor is registered *and* allowed, it may refine the kind and the
+      // trigger words — but never what the caller stated explicitly.
+      const enhancements = activeEnhancements(deps.config);
+      let kind = params.kind;
+      let triggers = params.triggers && params.triggers.length > 0 ? params.triggers : undefined;
+
+      if (kind === undefined || triggers === undefined) {
+        const extracted = enhancements.extractor
+          ? await enhancements.extractor
+              .extract(text, { agentId: scope.agentId })
+              .catch(() => ({ candidates: [], rejected: [] }))
+          : null;
+        const first = extracted?.candidates[0];
+        kind = kind ?? first?.kind ?? classify(text);
+        triggers = triggers ?? first?.triggers ?? matchTriggers(text, DEFAULT_TRIGGERS);
+      }
       const candidate: Candidate = {
         id: createRecordId(),
         agentId: scope.agentId,
@@ -118,6 +132,25 @@ export function createRememberTool(deps: WriteToolDeps) {
         agentId: scope.agentId,
         projectKeys: params.projectKeys,
       });
+
+      // Review items are the pipeline's honest "I cannot tell". When a
+      // disambiguator is registered *and* allowed, it gets to answer — and
+      // every decision it makes is journalled.
+      if (result.review.length > 0 && enhancements.disambiguator) {
+        const resolved = await resolveReviewItems(
+          backend,
+          result.review,
+          enhancements.disambiguator,
+          { agentId: scope.agentId, projectKeys: params.projectKeys },
+        ).catch(() => []);
+        for (const item of resolved) {
+          if (item.verdict === "unclear") continue;
+          const index = result.review.findIndex(
+            (entry) => entry.candidate.id === item.candidateId,
+          );
+          if (index >= 0) result.review.splice(index, 1);
+        }
+      }
 
       // A write is one of the two moments consolidation runs at. It is
       // throttled, and a failure here must never fail the write itself: the

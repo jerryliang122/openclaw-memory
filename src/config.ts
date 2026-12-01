@@ -16,6 +16,28 @@ export type JerryMemoryConfig = {
   autoCapture: boolean;
   /** Maximum size of a single stored record. */
   maxRecordChars: number;
+  /**
+   * M6: use a model-backed extractor instead of the rule-based one.
+   *
+   * Off by default. Even when on, it only takes effect if the host has
+   * actually supplied an extractor — the switch is a permission, not a
+   * provider.
+   */
+  llmExtraction?: boolean;
+  /**
+   * M6: let a model resolve ambiguous review items instead of holding them.
+   *
+   * Off by default. The rule-based pipeline refuses to guess; this switch
+   * allows a model to be asked, and only when one has been supplied.
+   */
+  entityDisambiguation?: boolean;
+  /**
+   * M6: allow semantic (vector) recall in addition to lexical recall.
+   *
+   * Off by default: it needs an embedding function, and upstream marks
+   * vector search experimental for the same reason.
+   */
+  vectorSearch?: boolean;
 };
 
 export const DEFAULT_CONFIG: JerryMemoryConfig = {
@@ -25,6 +47,12 @@ export const DEFAULT_CONFIG: JerryMemoryConfig = {
   autoRecall: true,
   autoCapture: true,
   maxRecordChars: 8_000,
+  // The M6 enhancements are opt-in. A switch that is on but has no
+  // implementation behind it changes nothing, which is exactly the intended
+  // behaviour: the plugin never reaches for a model on its own.
+  llmExtraction: false,
+  entityDisambiguation: false,
+  vectorSearch: false,
 };
 
 function readString(raw: Record<string, unknown>, key: string): string | undefined {
@@ -76,5 +104,9 @@ export function resolveConfig(
       256,
       65_536,
     ),
+    llmExtraction: readBoolean(source, "llmExtraction") ?? DEFAULT_CONFIG.llmExtraction,
+    entityDisambiguation:
+      readBoolean(source, "entityDisambiguation") ?? DEFAULT_CONFIG.entityDisambiguation,
+    vectorSearch: readBoolean(source, "vectorSearch") ?? DEFAULT_CONFIG.vectorSearch,
   };
 }

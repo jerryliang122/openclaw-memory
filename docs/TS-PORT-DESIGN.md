@@ -198,6 +198,37 @@ type MemoryNode = {
   （talewell 的做法：错塞 5 条比漏 5 条伤害更大）
 - **不做主动召回**：只在 `promptBuilder` 里注入工具指引（`tool_hint` 模式），与我们的决策一致
 
+### 5.5 巩固（`src/pipeline/consolidate.ts`）
+
+- 页面再生成：复用 `tree.regeneratePages()`（版本化投影，可重复执行）
+- 过期任务重要度**重算**（不是乘性衰减，否则每次召回砍半）
+- 无活跃事实的 episode 归档（归档不是删除）
+- **只在被召回/被写入时触发**，按 agent 节流；不做后台定时任务
+  （个人助理单机场景不需要常驻 dreaming 进程——与上游「不移植后台 dream 审核」同理）
+
+### 5.6 M6 可选增强：接缝与开关
+
+三个增强都做成**接缝 + 开关**，默认全关：
+
+| 增强 | 接缝 | 开关 | 接在哪 |
+| --- | --- | --- | --- |
+| LLM 抽取 | `src/pipeline/extractors.ts` 的 `Extractor` | `llmExtraction` | `memory_remember` 的 kind / triggers 推断 |
+| 实体消歧 | `src/pipeline/disambiguate.ts` 的 `Disambiguator` | `entityDisambiguation` | `memory_remember` 晋升后的 review 队列 |
+| 向量检索 | `src/recall/vector.ts` 的 `VectorIndex` | `vectorSearch` | `searchAtoms` 的语义召回 |
+
+**两道闸门都要满足**才生效：
+
+1. 配置里的开关说「允许」；
+2. 宿主真的注册了实现（`src/enhance.ts` 的 `configureEnhancements()`）。
+
+开关开着但没有实现 → 什么都不会变；实现了但开关关着 → 也什么都不会变。
+**插件自己绝不主动去找模型。**
+
+模型是**注入**的函数（`LlmComplete` / `EmbedText`），本项目不引入任何 HTTP 客户端或新依赖。
+
+语义命中的 relevance 用上游 FTS rank 的同款形状 `1 / (1 + rank)`，
+并且**不参与 BM25 归一化**——语义命中不能挪动词法命中的刻度。
+
 ## 六、与 OpenClaw 契约的映射
 
 | OpenClaw 表面 | 我们的实现 |
@@ -207,7 +238,7 @@ type MemoryNode = {
 | `provider.get()` | 按 atom id / path 取正文，支持 `revision` 校验 |
 | `provider.candidates({kind:"project"})` | 从活跃 atom 聚合项目键 |
 | `capability.promptBuilder` | `tool_hint` 模式：注入工具指引 + 树模型说明 |
-| `capability.providerFlushPlanResolver` | tools arm：`memory_remember` + `memory_recall` |
+| `capability.providerFlushPlanResolver` | tools arm：`memory_remember` + `memory_search` |
 | 工具 | `memory_search` / `memory_get` / `memory_tree` / `memory_remember` / `memory_forget` / `memory_journal` |
 
 **必须守住的契约**（已在前几个 issue 固化）：
