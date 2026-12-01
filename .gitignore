@@ -1,0 +1,13 @@
+# deps / build output
+node_modules/
+dist/
+*.tsbuildinfo
+
+# local memory data
+data/
+*.jsonl
+
+# editor / os
+.DS_Store
+.idea/
+.vscode/

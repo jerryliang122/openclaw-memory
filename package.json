@@ -1,0 +1,49 @@
+{
+  "name": "jerry-openclaw-memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Personal long-term memory plugin for Jerry's OpenClaw agents.",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24.22.1"
+  },
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "typebox": "^1.4.3"
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.11.10"
+  },
+  "devDependencies": {
+    "openclaw": ">=2026.11.10",
+    "typescript": "^5.9.0"
+  },
+  "openclaw": {
+    "extensions": [
+      "./src/index.ts"
+    ],
+    "runtimeExtensions": [
+      "./dist/index.js"
+    ],
+    "compat": {
+      "pluginApi": ">=2026.11.10",
+      "minGatewayVersion": ">=2026.11.10"
+    },
+    "build": {
+      "openclawVersion": "2026.11.10",
+      "pluginSdkVersion": "2026.11.10"
+    },
+    "install": {
+      "localPath": ".",
+      "defaultChoice": "local",
+      "minHostVersion": ">=2026.11.10"
+    }
+  }
+}

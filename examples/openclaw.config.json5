@@ -1,0 +1,23 @@
+// Example OpenClaw config for the jerry-memory plugin.
+// Merge this into ~/.openclaw/openclaw.json (JSON5) and enable the plugin.
+{
+  plugins: {
+    slots: {
+      memory: "jerry-memory",
+    },
+    entries: {
+      "jerry-memory": {
+        enabled: true,
+        config: {
+          // Relative paths resolve against the plugin root.
+          dataDir: "~/.openclaw/jerry-memory",
+          maxResults: 8,
+          minScore: 0.05,
+          autoRecall: true,
+          autoCapture: true,
+          maxRecordChars: 8000,
+        },
+      },
+    },
+  },
+}

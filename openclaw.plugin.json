@@ -1,0 +1,50 @@
+{
+  "id": "jerry-memory",
+  "name": "Jerry Memory",
+  "description": "Personal long-term memory for Jerry's OpenClaw agents: per-agent scoped records, lexical recall, and pre-compaction flush.",
+  "version": "0.1.0",
+  "kind": "memory",
+  "categories": ["memory"],
+  "contracts": {
+    "tools": ["memory_recall", "memory_remember"]
+  },
+  "activation": {
+    "onStartup": true
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "dataDir": {
+        "type": "string",
+        "description": "Directory that holds the memory store. Relative paths resolve against the plugin root."
+      },
+      "maxResults": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 100,
+        "description": "Maximum number of hits returned by a single recall."
+      },
+      "minScore": {
+        "type": "number",
+        "minimum": 0,
+        "maximum": 1,
+        "description": "Minimum relevance score a hit must reach to be returned."
+      },
+      "autoRecall": {
+        "type": "boolean",
+        "description": "Let the host pull candidate memories into a turn automatically."
+      },
+      "autoCapture": {
+        "type": "boolean",
+        "description": "Let the host ask the agent to persist durable context before compaction."
+      },
+      "maxRecordChars": {
+        "type": "integer",
+        "minimum": 256,
+        "maximum": 65536,
+        "description": "Maximum length of a single stored memory record."
+      }
+    }
+  }
+}
