@@ -76,6 +76,19 @@ export type LexicalMatch = {
   bm25: number;
 };
 
+/**
+ * A raw lexical match from the **diary** index.
+ *
+ * A separate type from {@link LexicalMatch}: the field is `entryId`, not
+ * `atomId`, and conflating the two would invite a caller to pass a diary
+ * entry id to the fact pipeline.
+ */
+export type DiaryMatch = {
+  entryId: string;
+  /** Raw BM25 score from SQLite. Lower is better; normalization happens upstream. */
+  bm25: number;
+};
+
 /** L1/L2 repository: candidates and normalized facts. */
 export interface AtomRepository {
   /** Store an extraction candidate awaiting promotion. */
@@ -211,6 +224,42 @@ export interface DiaryRepository {
   delete(agentId: string, id: string): Promise<boolean>;
   /** Number of stored entries for one agent. */
   count(agentId: string): Promise<number>;
+
+  /**
+   * Lexical search over the **diary** index.
+   *
+   * The diary has its own FTS5 table. It is deliberately separate from the
+   * fact index: a diary entry is a story, not a fact, and letting the two
+   * share an index would mean that a fact search could return a diary line
+   * (and vice versa), silently changing what the agent's semantic memory
+   * answers.
+   *
+   * Filtering by `agentId` happens inside the statement.
+   *
+   * `dateFrom` / `dateTo` restrict the search to a date range, so "what did
+   * I write about X last month" can be asked in one call. The range applies
+   * to the **matching**, not to the ranking: entries inside the range are
+   * still scored by the forgetting curve.
+   *
+   * The `limit` is a storage-level cap on how many rows come back, *not* a
+   * ranking cut-off. The forgetting curve changes the order, so a caller
+   * that wants the top N **by score** must apply its own limit after
+   * scoring — clipping by BM25 first would drop exactly the fresh entries
+   * the curve promotes.
+   */
+  matchDiary(
+    agentId: string,
+    query: string,
+    options?: { limit?: number; dateFrom?: string; dateTo?: string },
+  ): Promise<DiaryMatch[]>;
+
+  /**
+   * Entry ids currently in the diary index for one agent.
+   *
+   * Used by the consistency check that proves the diary index and the diary
+   * table agree after writes.
+   */
+  listIndexedDiaryIds(agentId: string): Promise<string[]>;
 }
 
 /**

@@ -20,6 +20,7 @@ import type {
   AtomListOptions,
   AtomRepository,
   DiaryListOptions,
+  DiaryMatch,
   DiaryRepository,
   EpisodeRepository,
   EventListOptions,
@@ -327,6 +328,11 @@ function diaryValues(entry: DiaryEntry): SqlValue[] {
     entry.createdAt,
     entry.updatedAt,
   ];
+}
+
+/** Pre-tokenized search blob for the diary index: shared tokenizer over the text. */
+function diarySearchBlob(entry: DiaryEntry): string {
+  return tokenize(entry.text).join(" ");
 }
 
 /** Pre-tokenized search blob: shared tokenizer over text + aliases + triggers. */
@@ -734,9 +740,14 @@ class SqliteJournalRepository implements JournalRepository {
 /**
  * L5 repository: the diary.
  *
- * The diary is deliberately **not** in the FTS5 index. A diary entry is a
- * story, not a fact; letting it into lexical recall would silently change
- * what the agent's semantic memory answers.
+ * The diary has its **own** lexical index (`diary_fts`), separate from the
+ * fact index (`atoms_fts`). A diary entry is a story, not a fact; sharing one
+ * index would let a fact search return a diary line and vice versa, silently
+ * changing what the agent's semantic memory answers.
+ *
+ * Index maintenance follows the same discipline as the fact pipeline: the
+ * row and its index row are written in one transaction, so the index can
+ * never claim an entry the table does not have (or the other way round).
  */
 class SqliteDiaryRepository implements DiaryRepository {
   private readonly db: SqliteDatabase;
@@ -749,25 +760,31 @@ class SqliteDiaryRepository implements DiaryRepository {
     // The provenance gate lives inside the repository, so no call site can
     // write tainted content by forgetting to check first.
     assertPersistable(entry.origin);
-    this.db.run(
-      `INSERT OR REPLACE INTO diary_entries ${DIARY_COLS} VALUES ${DIARY_VALUES}`,
-      ...diaryValues(entry),
-    );
+    this.db.transaction(() => this.writeEntry(entry));
   }
 
   async update(entry: DiaryEntry): Promise<void> {
     assertPersistable(entry.origin);
+    this.db.transaction(() => this.writeEntry(entry));
+  }
+
+  private writeEntry(entry: DiaryEntry): void {
     this.db.run(
-      `UPDATE diary_entries SET date = ?, text = ?, origin = ?, source = ?, evidence = ?, createdAt = ?, updatedAt = ? WHERE id = ? AND agentId = ?`,
-      entry.date,
-      entry.text,
-      entry.origin,
-      entry.source,
-      encodeArray(entry.evidence),
-      entry.createdAt,
-      entry.updatedAt,
+      `INSERT OR REPLACE INTO diary_entries ${DIARY_COLS} VALUES ${DIARY_VALUES}`,
+      ...diaryValues(entry),
+    );
+    // Delete first so both insert and update are idempotent: a diary entry
+    // has no status field, so every entry is searchable.
+    this.db.run(
+      "DELETE FROM diary_fts WHERE entry_id = ? AND agent_id = ?",
       entry.id,
       entry.agentId,
+    );
+    this.db.run(
+      "INSERT INTO diary_fts (entry_id, agent_id, body) VALUES (?, ?, ?)",
+      entry.id,
+      entry.agentId,
+      diarySearchBlob(entry),
     );
   }
 
@@ -807,12 +824,20 @@ class SqliteDiaryRepository implements DiaryRepository {
   }
 
   async delete(agentId: string, id: string): Promise<boolean> {
-    const result = this.db.run(
-      `DELETE FROM diary_entries WHERE id = ? AND agentId = ?`,
-      id,
-      agentId,
-    );
-    return result.changes > 0;
+    return this.db.transaction(() => {
+      const result = this.db.run(
+        `DELETE FROM diary_entries WHERE id = ? AND agentId = ?`,
+        id,
+        agentId,
+      );
+      // The index row goes with the table row, in the same transaction.
+      this.db.run(
+        "DELETE FROM diary_fts WHERE entry_id = ? AND agent_id = ?",
+        id,
+        agentId,
+      );
+      return result.changes > 0;
+    });
   }
 
   async count(agentId: string): Promise<number> {
@@ -821,6 +846,57 @@ class SqliteDiaryRepository implements DiaryRepository {
       agentId,
     );
     return asNumber(row?.n);
+  }
+
+  async matchDiary(
+    agentId: string,
+    query: string,
+    options: { limit?: number; dateFrom?: string; dateTo?: string } = {},
+  ): Promise<DiaryMatch[]> {
+    const queryTokens = [...new Set(tokenize(query))];
+    if (queryTokens.length === 0) return [];
+    // Quote every token so no user input can be read as an FTS5 operator.
+    const matchExpr = queryTokens
+      .map((token) => `"${token.replace(/"/g, '""')}"`)
+      .join(" OR ");
+
+    const clauses: string[] = [];
+    const params: SqlValue[] = [];
+    if (options.dateFrom) {
+      clauses.push("d.date >= ?");
+      params.push(options.dateFrom);
+    }
+    if (options.dateTo) {
+      clauses.push("d.date <= ?");
+      params.push(options.dateTo);
+    }
+    const where = clauses.length > 0 ? `WHERE ${clauses.join(" AND ")}` : "";
+
+    let sql = `
+      SELECT f.entry_id AS entryId, f.score AS bm25
+      FROM (
+        SELECT entry_id, agent_id, bm25(diary_fts) AS score
+        FROM diary_fts
+        WHERE diary_fts MATCH ? AND agent_id = ?
+      ) f
+      JOIN diary_entries d ON d.id = f.entry_id AND d.agentId = f.agent_id
+      ${where}
+      ORDER BY f.score
+    `;
+    const allParams: SqlValue[] = [matchExpr, agentId, ...params];
+    if (options.limit) {
+      sql += " LIMIT ?";
+      allParams.push(options.limit);
+    }
+    return this.db
+      .all(sql, ...allParams)
+      .map((row) => ({ entryId: asString(row.entryId), bm25: asNumber(row.bm25) }));
+  }
+
+  async listIndexedDiaryIds(agentId: string): Promise<string[]> {
+    return this.db
+      .all("SELECT DISTINCT entry_id FROM diary_fts WHERE agent_id = ?", agentId)
+      .map((row) => asString(row.entry_id));
   }
 }
 

@@ -12,6 +12,7 @@ import type {
   AtomListOptions,
   AtomRepository,
   DiaryListOptions,
+  DiaryMatch,
   DiaryRepository,
   EpisodeRepository,
   EventListOptions,
@@ -284,8 +285,12 @@ class InMemoryJournalRepository implements JournalRepository {
  * L5 repository: the diary.
  *
  * Mirrors the SQLite implementation exactly — same ordering, same filtering,
- * same provenance gate — so a test written against the in-memory backend
- * keeps its meaning against the real one.
+ * same provenance gate, same separate lexical index — so a test written
+ * against the in-memory backend keeps its meaning against the real one.
+ *
+ * The "index" here is simply "every stored entry": a diary entry has no
+ * status field, so all of them are searchable. That is what makes
+ * `listIndexedDiaryIds` agree with the SQLite `diary_fts` contents.
  */
 class InMemoryDiaryRepository implements DiaryRepository {
   constructor(private readonly rows: Map<string, DiaryEntry>) {}
@@ -337,6 +342,38 @@ class InMemoryDiaryRepository implements DiaryRepository {
 
   async count(agentId: string): Promise<number> {
     return [...this.rows.values()].filter((entry) => entry.agentId === agentId).length;
+  }
+
+  async matchDiary(
+    agentId: string,
+    query: string,
+    options: { limit?: number; dateFrom?: string; dateTo?: string } = {},
+  ): Promise<DiaryMatch[]> {
+    // Only entries that are in the lexical index may match, exactly like the
+    // SQLite backend where a deleted entry is removed from `diary_fts`.
+    let candidates = await this.list(agentId);
+    if (options.dateFrom) {
+      candidates = candidates.filter((entry) => entry.date >= options.dateFrom!);
+    }
+    if (options.dateTo) {
+      candidates = candidates.filter((entry) => entry.date <= options.dateTo!);
+    }
+    const matches: DiaryMatch[] = [];
+    for (const entry of candidates) {
+      const score = scoreText(query, entry.text);
+      if (score > 0) {
+        // Mirror SQLite's BM25 sign convention: more negative is a better match.
+        matches.push({ entryId: entry.id, bm25: -(score * 1000) });
+      }
+    }
+    matches.sort((a, b) => a.bm25 - b.bm25);
+    return options.limit ? matches.slice(0, options.limit) : matches;
+  }
+
+  async listIndexedDiaryIds(agentId: string): Promise<string[]> {
+    // The lexical index holds exactly the stored entries, so this must agree
+    // with the SQLite backend's `diary_fts` contents.
+    return (await this.list(agentId)).map((entry) => entry.id);
   }
 }
 

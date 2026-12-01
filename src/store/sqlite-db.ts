@@ -148,6 +148,21 @@ const MIGRATIONS: Migration[] = [
       CREATE INDEX idx_diary_agent_origin ON diary_entries(agentId, origin);
     `,
   },
+  {
+    version: 3,
+    sql: `
+      -- The diary's own lexical index. Deliberately a separate table from
+      -- atoms_fts: a diary entry is a story, not a fact, and a shared index
+      -- would let a fact search return a diary line and vice versa — silently
+      -- changing what the agent's semantic memory answers.
+      CREATE VIRTUAL TABLE diary_fts USING fts5(
+        entry_id UNINDEXED,
+        agent_id UNINDEXED,
+        body,
+        tokenize='unicode61'
+      );
+    `,
+  },
 ];
 
 /**
