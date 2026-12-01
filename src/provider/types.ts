@@ -22,3 +22,5 @@ export type MemoryCallerContext = MemoryProviderOpenParams["context"];
 export type MemoryAudience = Extract<MemoryCallerContext["authority"], { kind: "session" }>["audience"];
 export type MemoryPluginFlushResolver = NonNullable<MemoryPluginCapability["providerFlushPlanResolver"]>;
 export type MemoryFlushPlanDraft = ReturnType<MemoryPluginFlushResolver>;
+export type MemoryPromptSectionBuilder = NonNullable<MemoryPluginCapability["promptBuilder"]>;
+export type MemoryPromptSectionParams = Parameters<MemoryPromptSectionBuilder>[0];
