@@ -190,17 +190,20 @@ supersede 链是否可走、以及**每条 active 事实是否出现在树里**�
 
 ### 仓库迁移记录
 
-本仓库于 2026-12-01 从 `jerryliang122/openclaw-memory-archive` 重建。重建的原因：旧仓库里
-GitHub 永久保留的 `refs/pull/*` 引用指向**历史重写之前**、作者身份归属到第三方账号的提交，
-使 Contributors 面板长期显示那个账号。新仓库不保留任何 pull 引用。
+本仓库于 2026-12-01 从同名仓库重建（重建了两轮，见下）。重建的原因：GitHub 对仓库首页
+Contributors 面板的贡献者归因是**按仓库 id 缓存**的，历史重写（force-push）不会让缓存失效，
+而旧仓库里 GitHub 永久保留的 `refs/pull/*` 引用指向历史重写之前、作者身份归属到第三方账号的提交。
+换一个新的仓库 id 是唯一能立刻断掉这份缓存的做法。
 
-- **旧仓库**：[jerryliang122/openclaw-memory-archive](https://github.com/jerryliang122/openclaw-memory-archive) —— 原样保留全部 issue 与 PR。
+- **仓库身份**：仓库名保持 `jerryliang122/openclaw-memory`，但这是全新创建的空仓库，只有 `main` 一个 ref，
+  **没有任何 pull 引用**。
 - **Issue**：全部迁入本仓库（含标签、评论、关闭状态）。因 GitHub 的 issue 与 PR 共用一套编号，
   新编号是连续的 1..26；对照表见 [docs/ISSUE-NUMBER-MAP.md](docs/ISSUE-NUMBER-MAP.md)，
   每个 issue 的正文首行也标注了它的原编号。
 - **PR**：以 markdown 归档在 [docs/pull-requests/](docs/pull-requests/)，保留完整讨论上下文。
-- **提交历史**：34 个提交全部重写为 `jerryliang122 <25032918+jerryliang122@users.noreply.github.com>`，
-  内容逐字节未变（tree hash 前后一致）。
+- **提交历史**：35 个提交全部重写为 `jerryliang122 <25032918+jerryliang122@users.noreply.github.com>`，
+  且**不含任何 `Co-authored-by` trailer**（co-author 同样会被算进 Contributors 面板）；
+  代码内容逐字节未变（tree hash 前后一致：`94154bb5`）。
 
 ## 当前状态
 

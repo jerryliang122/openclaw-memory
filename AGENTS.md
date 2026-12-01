@@ -74,11 +74,15 @@ jerry-memory — Jerry 个人专属的 OpenClaw 长时记忆插件（`kind: "mem
 
 **所有计划、任务、决策、调研结论都走 GitHub Issues，不写在聊天里、不写在 commit message 里。**
 
-> **仓库迁移（2026-12-01）**：本仓库从 `jerryliang122/openclaw-memory-archive` 重建，旧仓库原样保留。
+> **仓库迁移（2026-12-01）**：本仓库是同名仓库重建后的全新仓库，只有 `main` 一个 ref。
 > Issue 已全部迁入（本仓库编号 1..26），PR 以 markdown 归档在 `docs/pull-requests/`。
 > 旧编号 → 新编号的对照表见 `docs/ISSUE-NUMBER-MAP.md`；**引用 issue 时一律用新编号**。
-> 不要再创建 `refs/pull/*` 指向历史提交的引用——旧仓库的 Contributors 面板长期显示第三方账号，
-> 根因正是那些永久保留的 pull 引用。
+> **不要创建指向历史提交的 `refs/pull/*` 引用**——那类永久保留的 pull 引用会让 Contributors 面板
+> 挂上第三方账号。
+> **commit message 里不要写 `Co-authored-by` trailer**——GitHub 把 co-author 也算作贡献者，
+> 仓库首页面板会因此多出一个人。只有真实共同作者时才加。
+> GitHub 对 Contributors 的归因**按仓库 id 缓存**，force-push 重写历史不会清掉缓存；
+> 真要清掉只能换一个新的仓库 id。
 
 ### 1. 任何工作开始前先建 issue
 

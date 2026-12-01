@@ -2,8 +2,8 @@
 
 旧仓库的 21 个 PR 以 markdown 形式归档在此，保留完整的讨论与决策上下文。
 
-新仓库不重建真实 PR：重建会再次生成 `refs/pull/*` 引用，而那些引用正是旧 Contributors
-面板一直显示第三方账号 `JerryLiang` 的原因——它们指向重写历史之前、作者身份错误的提交。
+新仓库不重建真实 PR：重建会再次生成 `refs/pull/*` 引用，而那些引用指向重写历史之前、
+作者身份错误的提交，会让 Contributors 面板挂上第三方账号。
 
 旧编号 → 新编号的对照见 `docs/ISSUE-NUMBER-MAP.md`（issue 与 PR 共用一套编号，迁入后 issue 变成连续的 1..26）。
 
