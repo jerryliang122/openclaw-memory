@@ -1,7 +1,8 @@
 /**
- * Resolved plugin configuration. The manifest `configSchema` is the source of
- * truth for validation; this module only normalizes values and applies
- * defaults so runtime code never deals with `unknown`.
+ * Plugin configuration. `PLUGIN_CONFIG_SCHEMA` is the single declaration of
+ * the config JSON Schema; the manifest must match it (see `manifest.test.ts`).
+ * This module also normalizes values and applies defaults so runtime code
+ * never deals with `unknown`.
  */
 export type JerryMemoryConfig = {
   /** Absolute path to the directory holding the memory store. */
@@ -38,6 +39,62 @@ export type JerryMemoryConfig = {
    * vector search experimental for the same reason.
    */
   vectorSearch?: boolean;
+};
+
+/**
+ * The JSON Schema for `api.pluginConfig`. Keep this in lockstep with the
+ * manifest's `configSchema`: `src/manifest.test.ts` asserts they agree.
+ *
+ * Plain JSON Schema (not a TypeBox schema) — `src/index.ts` passes it through
+ * `buildJsonPluginConfigSchema` unchanged.
+ */
+export const PLUGIN_CONFIG_SCHEMA = {
+  type: "object" as const,
+  additionalProperties: false as const,
+  properties: {
+    dataDir: {
+      type: "string",
+      description: "Directory that holds the memory store. Relative paths resolve against the plugin root.",
+    },
+    maxResults: {
+      type: "integer",
+      minimum: 1,
+      maximum: 100,
+      description: "Maximum number of hits returned by a single recall.",
+    },
+    minScore: {
+      type: "number",
+      minimum: 0,
+      maximum: 1,
+      description: "Minimum relevance score a hit must reach to be returned.",
+    },
+    autoRecall: {
+      type: "boolean",
+      description: "Let the host pull candidate memories into a turn automatically.",
+    },
+    autoCapture: {
+      type: "boolean",
+      description: "Let the host ask the agent to persist durable context before compaction.",
+    },
+    maxRecordChars: {
+      type: "integer",
+      minimum: 256,
+      maximum: 65536,
+      description: "Maximum length of a single stored memory record.",
+    },
+    llmExtraction: {
+      type: "boolean",
+      description: "M6: allow a model-backed extractor. Off by default; only takes effect when the host supplies one.",
+    },
+    entityDisambiguation: {
+      type: "boolean",
+      description: "M6: allow a model to resolve ambiguous review items. Off by default; only takes effect when the host supplies one.",
+    },
+    vectorSearch: {
+      type: "boolean",
+      description: "M6: allow semantic recall in addition to lexical recall. Off by default; only takes effect when the host supplies an embedding function.",
+    },
+  },
 };
 
 export const DEFAULT_CONFIG: JerryMemoryConfig = {

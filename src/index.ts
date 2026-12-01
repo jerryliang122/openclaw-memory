@@ -1,7 +1,7 @@
 import { buildJsonPluginConfigSchema, definePluginEntry } from "openclaw/plugin-sdk/plugin-entry";
 import type { MemoryPluginCapability } from "openclaw/plugin-sdk/memory-host-core";
 
-import { resolveConfig, type JerryMemoryConfig } from "./config.js";
+import { PLUGIN_CONFIG_SCHEMA, resolveConfig, type JerryMemoryConfig } from "./config.js";
 import { buildPromptSection } from "./provider/prompt.js";
 import { createProviderRuntime } from "./provider/runtime.js";
 import { createMemoryService } from "./service.js";
@@ -10,19 +10,6 @@ import { createGetTool, createSearchTool } from "./tools/search.js";
 import { createJournalTool, createTreeTool } from "./tools/tree.js";
 import { createForgetTool, createRememberTool } from "./tools/write.js";
 import { createLogger } from "./util/logger.js";
-
-const CONFIG_SCHEMA = {
-  type: "object" as const,
-  additionalProperties: false as const,
-  properties: {
-    dataDir: { type: "string", description: "Directory that holds the memory store." },
-    maxResults: { type: "integer", minimum: 1, maximum: 100 },
-    minScore: { type: "number", minimum: 0, maximum: 1 },
-    autoRecall: { type: "boolean" },
-    autoCapture: { type: "boolean" },
-    maxRecordChars: { type: "integer", minimum: 256, maximum: 65536 },
-  },
-};
 
 const FLUSH_PROMPT = [
   "Summarize the durable facts from this conversation that should survive into later sessions.",
@@ -33,7 +20,7 @@ export default definePluginEntry({
   id: "jerry-memory",
   name: "Jerry Memory",
   description: "Personal long-term memory for Jerry's OpenClaw agents.",
-  configSchema: buildJsonPluginConfigSchema(CONFIG_SCHEMA),
+  configSchema: buildJsonPluginConfigSchema(PLUGIN_CONFIG_SCHEMA),
   register(api) {
     const config: JerryMemoryConfig = resolveConfig(api.pluginConfig, api.resolvePath);
     const logger = createLogger(api.logger);

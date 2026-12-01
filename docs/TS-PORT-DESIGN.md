@@ -22,12 +22,12 @@
 
 | 上游 | 我们的对应 | 模块 |
 | --- | --- | --- |
-| `RawEvent` (L0) | 会话原文事件 | `src/store/events.ts` |
-| `Candidate` (L1) | 抽取候选，待晋升 | `src/store/atoms.ts`（candidate 表） |
-| `AtomCard` (L2) | **规范化事实**（含 supersede 链） | `src/store/atoms.ts` |
-| `Episode` (L2.5) | **root 节点 = 一件交代的事** | `src/store/episodes.ts` |
-| `EntityPage` (L3) | **branch 节点 = 主题/方面** | `src/store/pages.ts` |
-| `journal` (L4) | 决策与生命周期审计 | `src/store/journal.ts` |
+| `RawEvent` (L0) | 会话原文事件 | `src/model/types.ts` + `src/store/repositories.ts`（events 仓储） |
+| `Candidate` (L1) | 抽取候选，待晋升 | `src/model/types.ts` + `src/store/repositories.ts`（atoms 的 candidate 表） |
+| `AtomCard` (L2) | **规范化事实**（含 supersede 链） | `src/model/types.ts` + `src/store/repositories.ts`（atoms 仓储） |
+| `Episode` (L2.5) | **root 节点 = 一件交代的事** | `src/model/types.ts` + `src/store/repositories.ts`（episodes 仓储） |
+| `EntityPage` (L3) | **branch 节点 = 主题/方面** | `src/model/types.ts` + `src/store/repositories.ts`（pages 仓储） |
+| `journal` (L4) | 决策与生命周期审计 | `src/model/types.ts` + `src/store/repositories.ts`（journal 仓储） |
 | `root→branch→leaf` | **我们的树** | `src/store/tree.ts`（投影） |
 | 抽取 / 晋升 / 巩固 | 流水线 | `src/pipeline/` |
 | 召回 / 排序 | 检索 | `src/recall/` |
@@ -321,7 +321,7 @@ type MemoryNode = {
 | 风险 | 对策 |
 | --- | --- |
 | 复刻范围失控（做成半个 octop） | 第二节的"不移植"清单是硬边界；每个里程碑都有验收 |
-| `node:sqlite` 仍是实验性 API | 封装在 `src/store/db.ts` 一层里，接口稳定即可替换；必要时退化为纯 JS 索引 |
+| `node:sqlite` 仍是实验性 API | 封装在 `src/store/sqlite-db.ts` 一层里，接口稳定即可替换；必要时退化为纯 JS 索引 |
 | 规则抽取召回率低 | M6 的 LLM 抽取作为**同构替换**（都产出 `Candidate`），不推翻前面的设计 |
 | 自己维护 = 自己踩坑 | 上游的 CHANGELOG 是最好的踩坑清单来源，定期读（issue #17） |
 | 树模型与"事实"模型混用导致语义混乱 | `MemoryNode` 只是**投影**，事实只住在 `AtomCard`（上游同款约束） |

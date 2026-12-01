@@ -27,12 +27,14 @@ jerry-memory — Jerry 个人专属的 OpenClaw 长时记忆插件（`kind: "mem
 - `src/config.ts` — 配置归一化与默认值
 - `src/service.ts` — 共享 store 门面：一个插件一份数据库，懒加载
 - `src/enhance.ts` — M6 可选增强的注册面（开关 + 实现，两道闸门）
+- `src/model/` — 领域模型：`types.ts`（AtomCard / Episode / EntityPage / MemoryNode）
 - `src/provider/` — provider runtime：`types.ts`（从公开契约派生类型）、`runtime.ts`、`handle.ts`、`authority.ts`、`prompt.ts`（tool_hint 提示段）
-- `src/store/` — 存储层：`repositories.ts`（仓储契约）、`sqlite-backend.ts` / `in-memory-backend.ts`、`sqlite-db.ts`（**全项目唯一** import `node:sqlite`）、`provenance.ts`、`tree.ts`
+- `src/store/` — 存储层：`repositories.ts`（仓储契约）、`sqlite-backend.ts` / `in-memory-backend.ts`、`sqlite-db.ts`（**全项目唯一** import `node:sqlite`）、`provenance.ts`、`tree.ts`、`tree-types.ts`、`fixtures.ts`（测试夹具）
 - `src/pipeline/` — 流水线：`extract.ts`（规则抽取）、`extractors.ts`（抽取接缝）、`promote.ts`（晋升/冲突）、`disambiguate.ts`（消歧接缝）、`consolidate.ts`（巩固）
 - `src/recall/` — 召回：`score.ts`、`search.ts`、`render.ts`（index-first）、`vector.ts`（向量接缝）
 - `src/tools/` — agent 工具：`scope.ts`（作用域/授权）、`search.ts`、`tree.ts`、`write.ts`、`names.ts`（工具名常量）
 - `src/ops/` — 生产化：`snapshot.ts`（导出/导入）、`doctor.ts`（一致性检查）
+- `src/e2e/` — 端到端测试：`smoke.test.ts`（**真实 SQLite 后端**跑通整条链路）
 - `src/cli.ts` — 运维 CLI（`npm run ops -- <status|export|import|doctor|replay>`）
 - `src/util/` — `text.ts`（分词与打分）、`id.ts`、`logger.ts`
 - `scripts/ci/` — CI 脚本（SDK 类型拉取、manifest 校验）

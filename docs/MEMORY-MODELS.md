@@ -278,12 +278,12 @@ type MemoryRecord = {
 
 | 上游层 | 上游对象 | 我们的对应 | 我们的落点 | 动作 |
 | --- | --- | --- | --- | --- |
-| L0 | `RawEvent` | 会话原文事件 | `src/store/events.ts` | 沿用，只做 turnRef 映射 |
-| L1 | `Candidate` | 待晋升事实 | `src/store/atoms.ts`（candidate 表） | **不自建**：直接用上游的抽取结果形状 |
-| L2 | `AtomCard` | **leaf 节点的事实本体** | `src/store/atoms.ts` | 映射到 `AtomCard`，保留 atom id |
-| L2.5 | `Episode` | **root 节点 = 一件交代的事** | `src/store/episodes.ts` | ⚠️ **语义互换**（见下） |
-| L3 | `EntityPage` | branch 节点 = 主题/方面 | `src/store/pages.ts` | 用 page 做 branch 聚合视图 |
-| L4 | `journal` | 变更日志 | `src/store/journal.ts` | 保留，暴露 `memory_journal` 工具 |
+| L0 | `RawEvent` | 会话原文事件 | `src/model/types.ts` + `src/store/repositories.ts`（events） | 沿用，只做 turnRef 映射 |
+| L1 | `Candidate` | 待晋升事实 | `src/model/types.ts` + `src/store/repositories.ts`（atoms 的 candidate 表） | **不自建**：直接用上游的抽取结果形状 |
+| L2 | `AtomCard` | **leaf 节点的事实本体** | `src/model/types.ts` + `src/store/repositories.ts`（atoms） | 映射到 `AtomCard`，保留 atom id |
+| L2.5 | `Episode` | **root 节点 = 一件交代的事** | `src/model/types.ts` + `src/store/repositories.ts`（episodes） | ⚠️ **语义互换**（见下） |
+| L3 | `EntityPage` | branch 节点 = 主题/方面 | `src/model/types.ts` + `src/store/repositories.ts`（pages） | 用 page 做 branch 聚合视图 |
+| L4 | `journal` | 变更日志 | `src/model/types.ts` + `src/store/repositories.ts`（journal） | 保留，暴露 `memory_journal` 工具 |
 | — | `root → branch → leaf` | **我们的树** | `src/store/tree.ts`（投影） | 事实只住在 atom，树是投影 |
 
 ### ⚠️ 语义互换：Episode ↔ root

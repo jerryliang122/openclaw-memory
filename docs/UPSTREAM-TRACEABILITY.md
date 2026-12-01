@@ -32,7 +32,7 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 5 | 召回默认 `tool_hint`：只在系统提示里注入工具指引，**不主动查库** | `plugins/openclaw/octopmemory/src/prompt-section.ts`（`DEFAULT_RECALL_MODE = "tool_hint"`） | `capability.promptBuilder`（issue #4） | 2026-12-01 |
 | 6 | promptBuilder 与 flushPlanResolver 都是**同步、静态**的，不走存储层 | 同上 | `MemoryPromptSectionBuilder` 是同步签名，只渲染指引不做 IO | 2026-12-01 |
 | 7 | 召回是 atom-only：只注入规范化事实，不把原始会话当兜底塞进提示 | `plugins/openclaw/octopmemory/src/auto-recall.ts` | 召回只返回 `AtomCard` 支撑的节点（issue #14） | 2026-12-01 |
-| 8 | 工具 schema **逐字复制** memory-core 的 `MemorySearchSchema` / `MemoryGetSchema` | `plugins/openclaw/octopmemory/src/index.ts` 注释 | `src/tools/search.ts` / `src/tools/get.ts`（issue #5） | 2026-12-01 |
+| 8 | 工具 schema **逐字复制** memory-core 的 `MemorySearchSchema` / `MemoryGetSchema` | `plugins/openclaw/octopmemory/src/index.ts` 注释 | `src/tools/search.ts`（`memory_search` 与 `memory_get` 同文件）（issue #5） | 2026-12-01 |
 | 9 | 叶子带路径（`root › branch › leaf`），模型拿到结果就知道"这件事的哪个方面" | `docs/agent/GLOSSARY.md` | `MemoryNode.path`；召回结果带 path（issue #14） | 2026-12-01 |
 | 10 | thread = 会话线索，tree = 知识组织，两者不混 | `docs/agent/PROJECT_MAP.md` | `RawEvent.threadId` 与树结构分离，`Episode.threadId` 可选 | 2026-12-01 |
 | 11 | 只抽取 user 消息；模型说的话只是意见 | `docs/agent/GLOSSARY.md`（RawEvent 角色区分） | `src/pipeline/extract.ts` 只取 `role === "user"`（issue #12） | 2026-12-01 |
