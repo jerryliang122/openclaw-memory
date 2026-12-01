@@ -229,6 +229,21 @@ type MemoryNode = {
 语义命中的 relevance 用上游 FTS rank 的同款形状 `1 / (1 + rank)`，
 并且**不参与 BM25 归一化**——语义命中不能挪动词法命中的刻度。
 
+### 5.7 降级演练（M5）
+
+「降级演练」不是一条功能，是一组**必须被演练过的失败路径**。每条都有具体的失败后果：
+
+| 场景 | 行为 | 不这么做会怎样 |
+| --- | --- | --- |
+| store 打不开 | provider 的 `open()` 返回 `{ provider: null, error }`，**不抛异常** | 宿主整个 agent 回合跟着挂掉 |
+| 开库失败 | 失败**不毒化**插件，下一次调用会重试 | 插件到进程重启前一直坏着 |
+| 两个 lease 抢首次 | 只开一次库（in-flight promise 复用） | 同一个库被打开两次，句柄泄漏 |
+| 关一个 lease | 共享 store **保持打开** | 另一个 agent 的记忆被连带关掉 |
+| 关所有 manager | 共享 store 关闭 | 宿主退出时文件句柄不释放 |
+| CLI 参数写错 | 给出用法，**不默默用默认值** | 在错误的目录上执行运维操作 |
+
+这六条由 `src/provider/runtime.test.ts` 与 `src/cli.test.ts` 钉住。
+
 ## 六、与 OpenClaw 契约的映射
 
 | OpenClaw 表面 | 我们的实现 |

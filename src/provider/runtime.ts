@@ -10,6 +10,11 @@ export type ProviderRuntimeDeps = {
   logger: Logger;
 };
 
+/** What the host hands to `closeMemorySearchManager`. */
+type CloseManagerParams = Parameters<
+  NonNullable<MemoryProviderRuntime["closeMemorySearchManager"]>
+>[0];
+
 /**
  * Build the provider-neutral memory runtime.
  *
@@ -45,8 +50,11 @@ export function createProviderRuntime(deps: ProviderRuntimeDeps): MemoryProvider
       }
     },
 
-    async closeMemorySearchManager(): Promise<void> {
-      // The store is shared across leases; closing one lease must not shut it down.
+    async closeMemorySearchManager(_params: CloseManagerParams): Promise<void> {
+      // The store is shared across leases; closing one lease must not shut it
+      // down. The host names the agent whose manager it is retiring, but the
+      // plugin has one store for every agent, so there is nothing per-agent
+      // to release here.
     },
 
     async closeAllMemorySearchManagers(): Promise<void> {
