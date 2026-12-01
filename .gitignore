@@ -11,3 +11,6 @@ data/
 .DS_Store
 .idea/
 .vscode/
+
+# fetched SDK type declarations (see scripts/ci/fetch-sdk-types.sh)
+.sdktypes/
