@@ -160,7 +160,7 @@ openclaw plugins install npm-pack:/path/octop-memory-openclaw-0.9.0.tgz --force
 6. 契约测试：锁一个 bridge 版本，对每个方法做 golden 测试（他们协议没版本承诺，必须自己锁）。
 
 产出：可用的 jerry-memory v0.2（桥接版）。
-验收：连续 20 轮真实对话后，`memory_recall` 能召回本轮之前交代的事实；`memory_tree` 能列出"事情"。
+验收：连续 20 轮真实对话后，`memory_search` 能召回本轮之前交代的事实；`memory_tree` 能列出"事情"。
 
 ### Phase 2 · 模型对齐（3–5 天）
 

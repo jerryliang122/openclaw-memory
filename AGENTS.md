@@ -3,11 +3,18 @@
 jerry-memory — Jerry 个人专属的 OpenClaw 长时记忆插件（`kind: "memory"`，独占 `plugins.slots.memory`）。
 记忆以树形组织：root = 一件交代的事，branch = 它的方面，leaf = 沉淀下来的事实。
 
+**纯 TS 移植已全部落地**（M0–M6，见 `docs/TS-PORT-DESIGN.md` 里程碑表）：
+`node:sqlite` + FTS5 存储、规则抽取、ADR-002 晋升与冲突规则、树投影、
+线性加权召回、index-first 渲染、provider runtime 接管 memory slot、
+六个 agent 工具、导出/导入 + doctor + 运维 CLI、以及默认关闭的可选增强接缝。
+
 ## Setup commands
 
 - Install deps: `npm install`
 - Typecheck:    `npm run typecheck`
 - Build:        `npm run build`
+- Test:         `npm test`
+- 运维 CLI:     `npm run ops -- <status|export|import|doctor|replay> [options]`
 - SDK 类型准备: `scripts/ci/fetch-sdk-types.sh <version> <target>`（下载 openclaw 的 `.d.ts`，供本地/CI 对齐类型）
 - 校验:         `npm run check`（= typecheck + manifest 校验）
 

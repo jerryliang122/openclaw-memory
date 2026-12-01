@@ -250,15 +250,15 @@ type MemoryNode = {
 
 ## 七、里程碑
 
-| 里程碑 | 内容 | 验收 | issue |
-| --- | --- | --- | --- |
-| **M0 存储底座** | `node:sqlite` + FTS5 + schema + migration + 事件日志镜像 | 建库、写入、FTS 检索、崩溃可重放 | #11 |
-| **M1 事件与原子** | L0 落库 → 规则抽取 → 晋升（去重/冲突替换）→ journal | 三件真实交代的事，事实正确落库，修正走 supersede | #12 |
-| **M2 树投影** | Episode(root) / EntityPage(branch) / leaf(atom) + `memory_tree` | `memory_tree` 能列出"事情 → 方面 → 事实" | #13 |
-| **M3 召回** | 打分管线 + `memory_search` / `memory_get` + index-first 渲染 + `promptBuilder` | 召回命中正确、注入不含原始会话 | #14 |
-| **M4 切换** | provider runtime 切到新 store；工具面补齐；旧 JSONL 路径下线 | 插件以新 store 接管 memory slot | #15 |
-| **M5 生产化** | 导入导出、doctor、运维 CLI、降级演练 | 导出再导入等价；doctor 报健康状态 | #9 |
-| **M6 可选增强** | LLM 抽取、实体消歧 review、向量检索 | 可插拔开关，默认关闭 | #16 |
+| 里程碑 | 内容 | 验收 | issue | 状态 |
+| --- | --- | --- | --- | --- |
+| **M0 存储底座** | `node:sqlite` + FTS5 + schema + migration + 事件日志镜像 | 建库、写入、FTS 检索、崩溃可重放 | #11  ✅ |
+| **M1 事件与原子** | L0 落库 → 规则抽取 → 晋升（去重/冲突替换）→ journal | 三件真实交代的事，事实正确落库，修正走 supersede | #12  ✅ |
+| **M2 树投影** | Episode(root) / EntityPage(branch) / leaf(atom) + `memory_tree` | `memory_tree` 能列出"事情 → 方面 → 事实" | #13  ✅ |
+| **M3 召回** | 打分管线 + `memory_search` / `memory_get` + index-first 渲染 + `promptBuilder` | 召回命中正确、注入不含原始会话 | #14  ✅ |
+| **M4 切换** | provider runtime 切到新 store；工具面补齐；旧 JSONL 路径下线 | 插件以新 store 接管 memory slot | #15  ✅ |
+| **M5 生产化** | 导入导出、doctor、运维 CLI、降级演练 | 导出再导入等价；doctor 报健康状态 | #9  ✅ |
+| **M6 可选增强** | LLM 抽取、实体消歧 review、向量检索 | 可插拔开关，默认关闭 | #16  ✅ |
 
 ## 八、上游同步流程（自己维护的关键）
 

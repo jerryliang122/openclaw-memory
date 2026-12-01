@@ -39,7 +39,7 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 12 | 人工文档（`USER.md` / `MEMORY.md`）优先级高于自动抽取 | `docs/agent/PROJECT_MAP.md` 治理段 | 手动写入的 `origin: "owner"` 事实优先于 `origin: "agent"` 推导事实 | 2026-12-01 |
 | 13 | 冲突时旧 atom 软退役 + 生成 review candidate + 留 journal 痕迹 | `docs/agent/PROJECT_MAP.md` 治理段 | `PromoteResult.review` 队列（同名不同类不自动合并） | 2026-12-01 |
 | 14 | CJK 需要 bigram 匹配，纯 unicode61 不够 | 上游 FTS5 使用经验 | 索引与查询共用 `src/util/text.ts` 的 `tokenize`（字符 + bigram） | 2026-12-01 |
-| 15 | 向量检索标 experimental，默认不开 | 上游 README 标注 | 保持 `lexicalOnly` 优先；向量检索留到 M6 且默认关闭 | 2026-12-01 |
+| 15 | 向量检索标 experimental，默认不开 | 上游 README 标注 | M6 已落地为**接缝 + 开关**（`src/recall/vector.ts` + `vectorSearch`），默认关闭；词法优先的默认行为不变 | 2026-12-01 |
 | 16 | 召回打分是**多因子线性加权和**（bm25 / importance / confidence / recency / layer_prior），不是乘积 | `octop_memory/pipeline/recall/rerank.py`（`DEFAULT_WEIGHTS`） | `src/recall/score.ts`：三个适用因子归一化后 `0.53 / 0.27 / 0.20`（issue #29，ADR-003） | 2026-12-01 |
 
 ## 二、我们有意不同的地方
@@ -57,6 +57,8 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 7 | **只做 SQLite** | SQLite + PostgreSQL 双后端 | 只做 SQLite | 个人助理单机场景；引入多后端会让存储层抽象变成负担 |
 | 8 | **importance 参与打分** | 打分以 BM25 为主 | `score = 0.53×relevance + 0.27×importance + 0.20×recency`（线性加权和，ADR-003） | 我们要的是"重要的事优先"，不只是"字面相似优先"。用**加权和**而非乘积：乘积会让 11 个月前的事实得分 `0.00024`，直接低于 `minScore` 被丢弃——长期记忆不能因为旧就忘掉 |
 | 9 | **agentId 作为隔离主键** | namespace | agentId，且所有索引以它打头 | 我们的隔离键与 OpenClaw 的 agent 概念对齐，不额外引入 namespace 概念层 |
+| 10 | **语义命中不参与 BM25 归一化** | 上游没有向量召回 | 语义命中的 relevance 用上游 FTS rank 同款形状 `1 / (1 + rank)`，但**不进** BM25 归一化集 | 语义命中没有 BM25 分，让它参与归一化会挪动词法命中的刻度，把「词法上更差的结果」抬上去 |
+| 11 | **模型只能补，不能决定** | 上游用模型做实体消歧 | 模型在 M6 里只能选「合并 / 独立 / 放弃」三个动作，且每个决定都写 journal | 事实的身份（是不是同一条）错了，比少存一条严重得多；模型的判断必须留痕可查 |
 
 ## 三、跨版本语义变更记录
 
