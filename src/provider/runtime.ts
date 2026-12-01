@@ -1,32 +1,37 @@
 import type { JerryMemoryConfig } from "../config.js";
-import type { MemoryStore } from "../store/types.js";
+import type { MemoryService } from "../service.js";
 import { createProviderHandle } from "./handle.js";
 import type { Logger } from "../util/logger.js";
 import type { MemoryProviderOpenResult, MemoryProviderRuntime } from "./types.js";
 
 export type ProviderRuntimeDeps = {
   config: JerryMemoryConfig;
-  store: MemoryStore;
+  service: MemoryService;
   logger: Logger;
 };
 
 /**
  * Build the provider-neutral memory runtime.
  *
- * The host opens one lease per caller and per agent. The lease is cheap: the
- * store is shared and opened lazily by the store itself, so a `status`-purpose
- * open never starts background work.
+ * The host opens one lease per caller and per agent. A lease is cheap: it
+ * binds the shared backend to one agent id and one caller authority, and
+ * closing it releases only that lease — never the shared store.
+ *
+ * The `status` purpose is special: the host asks for readiness on behalf of an
+ * operator who may not read memory content. Opening a lease therefore never
+ * fails for an unauthenticated caller; the *operations* are what deny.
  */
 export function createProviderRuntime(deps: ProviderRuntimeDeps): MemoryProviderRuntime {
-  const { store, logger } = deps;
+  const { service, logger } = deps;
 
   return {
     async open(params): Promise<MemoryProviderOpenResult> {
       const { agentId, context, purpose } = params;
       try {
+        const backend = await service.backend();
         const provider = createProviderHandle({
           agentId,
-          store,
+          backend,
           config: deps.config,
           context,
           logger,
@@ -45,7 +50,7 @@ export function createProviderRuntime(deps: ProviderRuntimeDeps): MemoryProvider
     },
 
     async closeAllMemorySearchManagers(): Promise<void> {
-      await store.close();
+      await service.close();
     },
   };
 }

@@ -1,12 +1,19 @@
 {
   "id": "jerry-memory",
   "name": "Jerry Memory",
-  "description": "Personal long-term memory for Jerry's OpenClaw agents: per-agent scoped records, lexical recall, and pre-compaction flush.",
+  "description": "Personal long-term memory for Jerry's OpenClaw agents: a tree of episodes, aspects, and facts, recalled index-first by the model itself.",
   "version": "0.1.0",
   "kind": "memory",
   "categories": ["memory"],
   "contracts": {
-    "tools": ["memory_recall", "memory_remember"]
+    "tools": [
+      "memory_search",
+      "memory_get",
+      "memory_tree",
+      "memory_remember",
+      "memory_forget",
+      "memory_journal"
+    ]
   },
   "activation": {
     "onStartup": true

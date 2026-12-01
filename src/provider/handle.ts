@@ -1,6 +1,8 @@
 import type { JerryMemoryConfig } from "../config.js";
-import type { MemoryStore } from "../store/types.js";
-import { excerpt, scoreText } from "../util/text.js";
+import type { MemoryBackend } from "../store/repositories.js";
+import { searchAtoms } from "../recall/search.js";
+import { pathOf } from "../store/tree.js";
+import { excerpt } from "../util/text.js";
 import { authorizeRead, describeAudience } from "./authority.js";
 import type { Logger } from "../util/logger.js";
 import type {
@@ -19,7 +21,7 @@ export const PROVIDER_ID = "jerry-memory";
 
 export type ProviderHandleDeps = {
   agentId: string;
-  store: MemoryStore;
+  backend: MemoryBackend;
   config: JerryMemoryConfig;
   context: MemoryCallerContext;
   logger: Logger;
@@ -28,11 +30,11 @@ export type ProviderHandleDeps = {
 /**
  * Capabilities advertised to the host.
  *
- * - `sources`: only the plugin's own record corpus is searchable. Session
+ * - `sources`: only the plugin's own corpus is searchable. Session
  *   transcripts stay with the host, so the plugin never returns transcript hits.
  * - `pagination`: the local store answers in one pass.
  * - `candidates`: project-scoped automatic recall is supported.
- * - `projectFilter`: records carry project keys and are filtered on request.
+ * - `projectFilter`: atoms carry project keys and are filtered on request.
  */
 export const CAPABILITIES: MemoryProviderCapabilities = {
   sources: ["memory"],
@@ -45,10 +47,10 @@ export const CAPABILITIES: MemoryProviderCapabilities = {
  * Build a caller-bound provider lease.
  *
  * The lease is bound to one agent and one caller authority; closing it releases
- * only this lease and never shuts down a shared store.
+ * only this lease and never shuts down the shared backend.
  */
 export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHandle {
-  const { agentId, store, config, context, logger } = deps;
+  const { agentId, backend, config, context, logger } = deps;
 
   const assertReadable = (): void => {
     const decision = authorizeRead(context, agentId);
@@ -73,47 +75,48 @@ export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHa
 
       const limit = Math.max(1, Math.min(request.maxResults ?? config.maxResults, config.maxResults));
       const minScore = Math.max(request.minScore ?? 0, config.minScore);
-      const projectKeys = request.activeProjectKeys ?? [];
-      const records = await store.list(agentId);
+      const projectKeys = [...(request.activeProjectKeys ?? [])];
 
-      const scored = records
-        .filter((record) => {
-          if (projectKeys.length === 0) return true;
-          const recordKeys = record.projectKeys ?? [];
-          return projectKeys.some((key) => recordKeys.includes(key));
-        })
-        .map((record) => ({
-          record,
-          score: scoreText(request.query, record.text, record.title),
-        }))
-        .filter((entry) => entry.score >= minScore)
-        .sort((a, b) => b.score - a.score)
-        .slice(0, limit);
+      const outcome = await searchAtoms(backend, {
+        agentId,
+        query: request.query,
+        maxResults: limit,
+        minScore,
+        projectKeys,
+      });
 
       logger.debug(
-        `memory search agent=${agentId} caller=${describeAudience(context)} hits=${scored.length}`,
+        `memory search agent=${agentId} caller=${describeAudience(context)} hits=${outcome.hits.length}`,
       );
 
       return {
-        hits: scored.map((entry) => ({
+        hits: outcome.hits.map((hit) => ({
           reference: {
             providerId: PROVIDER_ID,
-            id: entry.record.id,
-            revision: entry.record.revision,
+            id: hit.atom.id,
+            revision: hit.atom.revision,
           },
-          excerpt: excerpt(entry.record.title ? `${entry.record.title}\n${entry.record.text}` : entry.record.text),
-          score: Number(entry.score.toFixed(4)),
-          source: entry.record.source,
+          excerpt: excerpt(hit.path.join(" › ")),
+          score: Number(hit.score.toFixed(4)),
+          source: "memory",
           citations: [
             {
-              label: entry.record.title ?? entry.record.id,
+              label: hit.path.join(" › "),
               reference: {
                 providerId: PROVIDER_ID,
-                id: entry.record.id,
-                revision: entry.record.revision,
+                id: hit.atom.id,
+                revision: hit.atom.revision,
               },
             },
           ],
+          // The host uses these to decide whether a hit may be injected
+          // automatically. A fact that is not active must never be.
+          automaticRecall: {
+            eligible: hit.atom.status === "active",
+            ...(hit.atom.projectKeys.length ? { projectKeys: hit.atom.projectKeys } : {}),
+            ...(hit.atom.triggers.length ? { triggers: hit.atom.triggers.join(" ") } : {}),
+            importance: hit.atom.importance,
+          },
         })),
         coverage: "complete",
       };
@@ -122,44 +125,57 @@ export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHa
     async get(request: MemoryGetRequest): Promise<MemoryGetResult> {
       assertReadable();
       const { reference } = request;
+
       if (reference.providerId !== PROVIDER_ID) {
-        throw new Error(`reference belongs to provider "${reference.providerId}"`);
+        return { status: "not_found" };
       }
-      const record = await store.get(agentId, reference.id);
-      if (!record) return { status: "not_found" };
-      if (reference.revision && reference.revision !== record.revision) {
-        throw new Error(`reference revision "${reference.revision}" is stale for record ${reference.id}`);
+
+      const atom = await backend.atoms.getAtom(agentId, reference.id);
+      if (!atom) {
+        // Explicit absence. An empty result would read as "there is nothing",
+        // which is a different claim.
+        return { status: "not_found" };
       }
-      const from = request.from ?? 0;
-      const lines = request.lines;
-      const allLines = record.text.split("\n");
-      const slice = lines === undefined ? allLines.slice(from) : allLines.slice(from, from + lines);
-      const text = slice.join("\n");
-      const truncated = lines !== undefined && from + lines < allLines.length;
+
+      if (reference.revision && reference.revision !== atom.revision) {
+        throw new Error(
+          `memory revision mismatch for ${reference.id}: expected ${reference.revision}, store has ${atom.revision}`,
+        );
+      }
+
+      const path = await pathOf(backend, { agentId }, atom.id);
+      const text = path.length > 0 ? path.join(" › ") : atom.text;
+
       return {
         status: "ok",
         reference: {
           providerId: PROVIDER_ID,
-          id: record.id,
-          revision: record.revision,
+          id: atom.id,
+          revision: atom.revision,
         },
         text,
-        truncated,
-        from,
-        lines: slice.length,
-        ...(truncated ? { nextFrom: from + slice.length } : {}),
+        citations: [
+          {
+            label: text,
+            reference: {
+              providerId: PROVIDER_ID,
+              id: atom.id,
+              revision: atom.revision,
+            },
+          },
+        ],
       };
     },
 
     async health(): Promise<MemoryHealth> {
       try {
-        const records = await store.list(agentId);
+        const atoms = await backend.atoms.listAtoms(agentId, { status: "active" });
         return {
           status: "ready",
           details: {
             providerId: PROVIDER_ID,
             agentId,
-            records: records.length,
+            activeFacts: atoms.length,
             capabilities: CAPABILITIES.sources.join(","),
           },
         };
@@ -180,10 +196,22 @@ export function createProviderHandle(deps: ProviderHandleDeps): MemoryProviderHa
           warning: `provider ${PROVIDER_ID} does not expose "${request.kind}" candidates`,
         };
       }
-      const keys = await store.listProjectKeys(agentId);
-      const limit = request.limit ?? keys.length;
+
+      const atoms = await backend.atoms.listAtoms(agentId, { status: "active" });
+      const keys = new Set<string>();
+      for (const atom of atoms) {
+        for (const key of atom.projectKeys) keys.add(key);
+      }
+
+      const limit = request.limit ?? keys.size;
+      const active = request.activeProjectKeys ?? [];
+      const filtered = [...keys]
+        .filter((key) => (active.length === 0 ? true : active.includes(key)))
+        .sort()
+        .slice(0, limit);
+
       return {
-        hits: keys.slice(0, limit).map((key) => ({
+        hits: filtered.map((key) => ({
           reference: { providerId: PROVIDER_ID, id: `project:${key}` },
           excerpt: key,
           automaticRecall: { eligible: true, projectKeys: [key] },
