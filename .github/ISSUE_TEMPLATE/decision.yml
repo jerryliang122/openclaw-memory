@@ -1,0 +1,35 @@
+name: 决策 / Decision
+description: 需要人拍板的选择：列出选项、推荐项与影响
+labels: ["type:chore", "status:needs-decision"]
+body:
+  - type: textarea
+    id: question
+    attributes:
+      label: 需要决定什么
+      description: 一句话说清要选的那件事
+    validations:
+      required: true
+
+  - type: textarea
+    id: options
+    attributes:
+      label: 可选项
+      description: |
+        每个选项写：做法 / 代价 / 风险。第一个标注推荐项。
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响面
+      description: 选错 / 选对分别会怎样，影响哪些 issue
+    validations:
+      required: false
+
+  - type: input
+    id: deadline
+    attributes:
+      label: 期望决策时间
+    validations:
+      required: false

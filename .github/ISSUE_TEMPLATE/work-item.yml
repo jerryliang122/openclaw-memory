@@ -1,0 +1,49 @@
+name: 工作项 / Work item
+description: 新功能、缺陷、重构等可交付的工作项
+labels: ["type:feature", "status:ready"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        提交前请确认已按 `AGENTS.md` 的 **Issue 驱动工作流** 填好标签：
+        `type:` / `area:` / `phase:` / `status:` / `priority:`
+
+  - type: input
+    id: background
+    attributes:
+      label: 背景
+      description: 为什么要做这件事？关联的调研结论或上游 issue 在哪？
+    validations:
+      required: true
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: 目标
+      description: 做完之后系统会变成什么样？
+    validations:
+      required: true
+
+  - type: textarea
+    id: approach
+    attributes:
+      label: 方案
+      description: 打算怎么实现？涉及哪些模块？
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准
+      description: 可验证的条件，最好能写成可执行的检查
+    validations:
+      required: true
+
+  - type: textarea
+    id: deps
+    attributes:
+      label: 依赖与风险
+      description: 依赖哪些 issue / 上游项目 / 环境条件
+    validations:
+      required: false

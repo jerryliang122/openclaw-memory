@@ -1,0 +1,34 @@
+name: 调研 / Research
+description: 调研一个外部项目、方案或技术选型，产出结论文档
+labels: ["type:research", "status:ready"]
+body:
+  - type: input
+    id: question
+    attributes:
+      label: 要回答的问题
+    validations:
+      required: true
+
+  - type: textarea
+    id: scope
+    attributes:
+      label: 调研范围
+      description: 看哪些项目 / 文档 / 代码，给出具体链接或版本
+    validations:
+      required: true
+
+  - type: textarea
+    id: findings
+    attributes:
+      label: 结论
+      description: 调研完成后再填；要求引用具体来源（代码行 / 原文 / 版本号）
+    validations:
+      required: false
+
+  - type: input
+    id: doc
+    attributes:
+      label: 产出文档路径
+      description: 例如 docs/XXX.md
+    validations:
+      required: false
