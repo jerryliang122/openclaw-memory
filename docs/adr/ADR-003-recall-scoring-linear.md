@@ -1,7 +1,7 @@
 # ADR-003：召回打分用线性加权求和，不用乘积
 
 状态：**已决策**（2026-12-01）
-关联：issue #29、issue #14（M3 召回管线）、`docs/UPSTREAM-ORACLE.md`、ADR-001
+关联：issue #20、issue #14（M3 召回管线）、`docs/UPSTREAM-ORACLE.md`、ADR-001
 
 ---
 

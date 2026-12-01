@@ -40,7 +40,7 @@ ADR-001 决定我们**自己维护**记忆模型，不依赖上游的 Python 运
 | 13 | 冲突时旧 atom 软退役 + 生成 review candidate + 留 journal 痕迹 | `docs/agent/PROJECT_MAP.md` 治理段 | `PromoteResult.review` 队列（同名不同类不自动合并） | 2026-12-01 |
 | 14 | CJK 需要 bigram 匹配，纯 unicode61 不够 | 上游 FTS5 使用经验 | 索引与查询共用 `src/util/text.ts` 的 `tokenize`（字符 + bigram） | 2026-12-01 |
 | 15 | 向量检索标 experimental，默认不开 | 上游 README 标注 | M6 已落地为**接缝 + 开关**（`src/recall/vector.ts` + `vectorSearch`），默认关闭；词法优先的默认行为不变 | 2026-12-01 |
-| 16 | 召回打分是**多因子线性加权和**（bm25 / importance / confidence / recency / layer_prior），不是乘积 | `octop_memory/pipeline/recall/rerank.py`（`DEFAULT_WEIGHTS`） | `src/recall/score.ts`：三个适用因子归一化后 `0.53 / 0.27 / 0.20`（issue #29，ADR-003） | 2026-12-01 |
+| 16 | 召回打分是**多因子线性加权和**（bm25 / importance / confidence / recency / layer_prior），不是乘积 | `octop_memory/pipeline/recall/rerank.py`（`DEFAULT_WEIGHTS`） | `src/recall/score.ts`：三个适用因子归一化后 `0.53 / 0.27 / 0.20`（issue #20，ADR-003） | 2026-12-01 |
 
 ## 二、我们有意不同的地方
 

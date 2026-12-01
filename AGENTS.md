@@ -74,6 +74,12 @@ jerry-memory — Jerry 个人专属的 OpenClaw 长时记忆插件（`kind: "mem
 
 **所有计划、任务、决策、调研结论都走 GitHub Issues，不写在聊天里、不写在 commit message 里。**
 
+> **仓库迁移（2026-12-01）**：本仓库从 `jerryliang122/openclaw-memory-archive` 重建，旧仓库原样保留。
+> Issue 已全部迁入（本仓库编号 1..26），PR 以 markdown 归档在 `docs/pull-requests/`。
+> 旧编号 → 新编号的对照表见 `docs/ISSUE-NUMBER-MAP.md`；**引用 issue 时一律用新编号**。
+> 不要再创建 `refs/pull/*` 指向历史提交的引用——旧仓库的 Contributors 面板长期显示第三方账号，
+> 根因正是那些永久保留的 pull 引用。
+
 ### 1. 任何工作开始前先建 issue
 
 没有 issue 就不动手。每个 issue 必须有：
