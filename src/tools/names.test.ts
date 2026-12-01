@@ -27,7 +27,11 @@ test("the manifest advertises exactly the tools the plugin registers", async () 
 
 test("every tool name is namespaced to the plugin", () => {
   for (const name of ALL_TOOL_NAMES) {
-    assert.match(name, /^memory_[a-z]+$/);
+    // The namespace is the `memory_` prefix. Underscores inside the name are
+    // allowed: `memory_diary_append` reads better than `memory_diaryappend`,
+    // and the point of this check is that no tool escapes the plugin's
+    // namespace.
+    assert.match(name, /^memory_[a-z_]+$/);
   }
 });
 

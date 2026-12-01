@@ -20,6 +20,10 @@ export const TOOL_NAMES = {
   forget: "memory_forget",
   /** Read the audit ledger. */
   journal: "memory_journal",
+  /** Append one diary entry. */
+  diaryAppend: "memory_diary_append",
+  /** Read diary entries, by date range or by id. */
+  diaryRead: "memory_diary_read",
 } as const;
 
 /** Every tool name, in a stable order. */
